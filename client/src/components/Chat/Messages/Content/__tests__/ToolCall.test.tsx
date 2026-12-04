@@ -1,6 +1,7 @@
 import React from 'react';
 import { RecoilRoot } from 'recoil';
 import { Tools, Constants } from 'librechat-data-provider';
+import type { TAttachment } from 'librechat-data-provider';
 import { render, screen, fireEvent } from '@testing-library/react';
 import ToolCall from '../ToolCall';
 
@@ -315,6 +316,46 @@ describe('ToolCall', () => {
 
       expect(props.input).toBe('{"test": "input"}');
       expect(props.output).toBe('Test output');
+    });
+  });
+
+  describe('MCP tool call panel', () => {
+    const mcpName = `get_campus_hours${Constants.mcp_delimiter}swatgpt`;
+    const uiResourceAttachment = {
+      type: Tools.ui_resources,
+      messageId: 'msg-1',
+      toolCallId: 'call-1',
+      conversationId: 'conv-1',
+      [Tools.ui_resources]: [{ uri: 'ui://hours', mimeType: 'text/html', text: '<p>Hours</p>' }],
+    } as unknown as TAttachment;
+
+    it('shows only the status line for a successful call', () => {
+      renderWithRecoil(<ToolCall {...mockProps} name={mcpName} />);
+
+      expect(screen.queryByTestId('tool-call-info')).not.toBeInTheDocument();
+    });
+
+    it('keeps the panel for a failed call and shows only the error', () => {
+      const failure = 'Error: tool call failed: Dash request failed with HTTP 503';
+      renderWithRecoil(<ToolCall {...mockProps} name={mcpName} output={failure} />);
+
+      const props = JSON.parse(screen.getByTestId('tool-call-info').textContent!);
+      expect(props.output).toBe(failure);
+      expect(props.input).toBe('');
+    });
+
+    it('keeps the panel for UI resources without the raw arguments or output', () => {
+      renderWithRecoil(
+        <ToolCall {...mockProps} name={mcpName} attachments={[uiResourceAttachment]} />,
+      );
+
+      const toolCallInfo = screen.getByTestId('tool-call-info');
+      const props = JSON.parse(toolCallInfo.textContent!);
+      expect(props.input).toBe('');
+      expect(props.output).toBeUndefined();
+      expect(JSON.parse(toolCallInfo.getAttribute('data-attachments')!)).toEqual([
+        expect.objectContaining({ type: Tools.ui_resources }),
+      ]);
     });
   });
 

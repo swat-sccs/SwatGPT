@@ -3,6 +3,7 @@ import { useRecoilValue } from 'recoil';
 import { Button } from '@librechat/client';
 import { TriangleAlert } from 'lucide-react';
 import {
+  Tools,
   Constants,
   dataService,
   actionDelimiter,
@@ -156,10 +157,22 @@ export default function ToolCall({
     }
   }, [_args]) as string | undefined;
 
-  const hasInfo = useMemo(
-    () => (args?.length ?? 0) > 0 || (output?.length ?? 0) > 0,
-    [args, output],
+  const hasUIResources = useMemo(
+    () => attachments?.some((attachment) => attachment.type === Tools.ui_resources) ?? false,
+    [attachments],
   );
+
+  /** MCP calls show only the "Ran ..." status line. The panel stays only for
+   *  what the user cannot get elsewhere: the reason a call failed, and UI
+   *  resources, which render nowhere but inside it. */
+  const hasInfo = useMemo(() => {
+    if (isMCPToolCall) {
+      return hasError || hasUIResources;
+    }
+    return (args?.length ?? 0) > 0 || (output?.length ?? 0) > 0;
+  }, [args, output, isMCPToolCall, hasError, hasUIResources]);
+  const infoInput = isMCPToolCall ? '' : (args ?? '');
+  const infoOutput = isMCPToolCall && !hasError ? undefined : output;
 
   const authDomain = useMemo(() => {
     return parsedAuthUrl?.hostname ?? '';
@@ -265,7 +278,7 @@ export default function ToolCall({
         <div className="overflow-hidden" ref={expandRef}>
           {hasInfo && (
             <div className="my-2 overflow-hidden rounded-lg border border-border-light bg-surface-secondary">
-              <ToolCallInfo input={args ?? ''} output={output} attachments={attachments} />
+              <ToolCallInfo input={infoInput} output={infoOutput} attachments={attachments} />
             </div>
           )}
         </div>
