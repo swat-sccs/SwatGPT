@@ -43,6 +43,14 @@ QUOTED_YAML = 'title: "Printing \\"Policies\\" \\\\ FAQ"'
 class TitleQuotingTest(unittest.TestCase):
     """Every scraper escapes the YAML title instead of swapping quotes, so it still equals the H1."""
 
+    def test_kb_frontmatter_quotes_categories(self):
+        categories = ["Printing: Mac & PC", "#Wi-Fi", 'Say "hi"']
+        text = scrape_kb.frontmatter("Title", "https://kb.swarthmore.edu/wiki/T", 7, categories, "body")
+        lines = text.splitlines()
+        self.assertIn('  - "Printing: Mac & PC"', lines)
+        self.assertIn('  - "#Wi-Fi"', lines)
+        self.assertIn('  - "Say \\"hi\\""', lines)
+
     def test_kb_frontmatter_escapes_quotes_and_backslashes(self):
         text = scrape_kb.frontmatter(QUOTED_TITLE, "https://kb.swarthmore.edu/wiki/Printing", 7, ["Printing"], "body")
         self.assertIn(QUOTED_YAML, text.splitlines())
