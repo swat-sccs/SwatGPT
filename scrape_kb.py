@@ -117,7 +117,8 @@ def stale_files(kept: set[str], failures: list[str]) -> tuple[list[Path], str | 
 
 
 def yaml_quote(value: str) -> str:
-    """Double-quoted YAML scalar; the raw title stays in the H1 and ingest matches the two."""
+    """Double-quoted YAML scalar, so titles and category names with `: `, `#`, `&` or quotes still
+    parse; the raw title stays in the H1 and ingest matches the two."""
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
@@ -132,7 +133,7 @@ def frontmatter(title: str, url: str, pageid: int, categories: list[str], body: 
     ]
     if categories:
         lines.append("categories:")
-        lines.extend(f"  - {c}" for c in categories)
+        lines.extend(f"  - {yaml_quote(c)}" for c in categories)
     lines.append("---")
     return "\n".join(lines)
 
