@@ -348,6 +348,13 @@ class ScrapeCatalogTest(TempOutDir):
         scrape_catalog.main()
         self.assertIn("hist-001-retired-course.md", self.files())
 
+    def test_mass_prune_is_skipped(self):
+        retired = [f"hist-{n:03d}-retired-course.md" for n in range(10)]
+        for n, name in enumerate(retired):
+            self.seed(name, "course", OLD_CATOID, 600 + n)
+        scrape_catalog.main()
+        self.assertTrue(set(retired) <= self.files())
+
     def test_empty_index_skips_pruning(self):
         self.seed("hist-001-retired-course.md", "course", OLD_CATOID, 402)
         self.acalog.course_ids = []
