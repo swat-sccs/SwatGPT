@@ -1,0 +1,99 @@
+name: Tests
+
+# The SwatGPT test gate. It runs on every pull request so a change is checked before it
+# merges, and production.yml calls it on each push to main before deploying.
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Only pull request runs are grouped (and superseded by newer pushes); a call from the
+  # deploy workflow gets a unique group so it is never cancelled here.
+  group: tests-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Test SwatGPT suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NODE_OPTIONS: '--max-old-space-size=6144'
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: dash_test
+          POSTGRES_USER: dash
+          POSTGRES_PASSWORD: dash
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dash -d dash_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Use Node.js 24.16.0
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24.16.0'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            dash_mcp/package-lock.json
+
+      - name: Cache MongoDB test binaries
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/mongodb-binaries
+          key: mongodb-binaries-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm ci --prefix dash_mcp
+
+      - name: Build packages
+        run: npm run build:packages
+
+      - name: 'packages/api: SwatGPT suites'
+        working-directory: packages/api
+        run: >-
+          npx jest --ci --coverage=false
+          src/admin/ src/oversight/ src/agents/generation src/directory/ src/rag/ src/middleware/csp
+          --testPathIgnorePatterns '/node_modules/' '/dist/' '\.dev\.ts$' '\.helper\.ts$' '\.helper\.d\.ts$'
+          '/__tests__/helpers/' '\.manual\.spec\.[jt]sx?$' '\.integration\.spec\.'
+
+      - name: 'packages/data-schemas: methods'
+        working-directory: packages/data-schemas
+        run: npx jest --ci --coverage=false src/methods/
+
+      - name: 'client: Admin'
+        working-directory: client
+        env:
+          NODE_ENV: development
+        run: npx jest --ci --coverage=false src/components/Admin/
+
+      - name: 'dash_mcp: typecheck and tests'
+        working-directory: dash_mcp
+        env:
+          DASH_TEST_DATABASE_URL: postgres://dash:dash@localhost:5432/dash_test
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$PG_CONTAINER" psql -U dash -d dash_test \
+            -c 'ALTER SYSTEM SET fsync = off' \
+            -c 'ALTER SYSTEM SET synchronous_commit = off' \
+            -c 'SELECT pg_reload_conf()'
+          npm run typecheck
+          npm test
