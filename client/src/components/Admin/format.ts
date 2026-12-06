@@ -121,15 +121,21 @@ export const toDateInput = (iso: string | undefined): string => (iso ? toLocalIn
 type CsvValue = string | number | boolean | null | undefined;
 
 const CSV_SPECIAL = /[",\r\n]/;
+/** Leading characters spreadsheets read as a formula; same guard as the server's audit CSV. */
+const FORMULA_PREFIX = /^[=+\-@\t\r]/;
 
 const csvField = (value: CsvValue): string => {
   if (value == null) {
     return '';
   }
-  const text = String(value);
+  // Names and usernames are user-chosen, so a value like =HYPERLINK(...) would run when an
+  // admin opens the export; prefixing a quote keeps it as text. Numbers are left alone.
+  const text =
+    typeof value === 'string' && FORMULA_PREFIX.test(value) ? `'${value}` : String(value);
   return CSV_SPECIAL.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 };
 
-/** RFC 4180: comma-separated, CRLF-terminated rows, quoting only fields that need it. */
+/** RFC 4180: comma-separated, CRLF-terminated rows, quoting only fields that need it and
+ * neutralizing string cells that would otherwise be evaluated as spreadsheet formulas. */
 export const toCsv = (rows: ReadonlyArray<ReadonlyArray<CsvValue>>): string =>
   rows.map((row) => row.map(csvField).join(',') + '\r\n').join('');
