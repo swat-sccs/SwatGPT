@@ -109,4 +109,10 @@ describe('admin format helpers', () => {
     expect(toCsv([[1, true, null, undefined, '']])).toBe('1,true,,,\r\n');
     expect(toCsv([])).toBe('');
   });
+
+  it('neutralizes string cells that spreadsheets would evaluate as formulas', () => {
+    expect(toCsv([['=HYPERLINK("http://x")', '+1', '-cmd', '@SUM(A1)', 'ok', -5]])).toBe(
+      `"'=HYPERLINK(""http://x"")",'+1,'-cmd,'@SUM(A1),ok,-5\r\n`,
+    );
+  });
 });
