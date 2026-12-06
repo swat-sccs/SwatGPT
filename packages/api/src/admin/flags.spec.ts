@@ -64,7 +64,7 @@ function createDeps(overrides: Partial<AdminFlagsDeps> = {}): AdminFlagsDeps {
 
 describe('createAdminFlagsHandlers', () => {
   describe('listFlags', () => {
-    it('returns the page with parsed filters and does not audit', async () => {
+    it('returns the page with parsed filters and audits the disclosure', async () => {
       const deps = createDeps();
       const handlers = createAdminFlagsHandlers(deps);
       const { req, res, status, json } = createReqRes({
@@ -83,7 +83,46 @@ describe('createAdminFlagsHandlers', () => {
       });
       expect(status).toHaveBeenCalledWith(200);
       expect(json).toHaveBeenCalledWith({ flags: [flag()], nextCursor: null });
+      expect((deps.recordAuditEntry as jest.Mock).mock.calls[0][0]).toMatchObject({
+        action: 'conversation.listed',
+        target: { type: 'list', name: 'flags' },
+        metadata: { returned: 1, conversationIds: 'c1', ownerIds: ownerId, resolved: false },
+      });
+    });
+
+    it('does not audit an empty page', async () => {
+      const deps = createDeps({
+        listFlags: jest.fn().mockResolvedValue({ flags: [], nextCursor: null }),
+      });
+      const { req, res, status } = createReqRes();
+
+      await createAdminFlagsHandlers(deps).listFlags(req, res);
+
+      expect(status).toHaveBeenCalledWith(200);
       expect(deps.recordAuditEntry).not.toHaveBeenCalled();
+    });
+
+    it('withholds the page when the fail-closed audit write fails', async () => {
+      const deps = createDeps({
+        auditFailClosed: true,
+        recordAuditEntry: jest.fn().mockRejectedValue(new Error('audit down')),
+      });
+      const { req, res, status, json } = createReqRes();
+
+      await createAdminFlagsHandlers(deps).listFlags(req, res);
+
+      expect(status).toHaveBeenCalledWith(500);
+      expect(json).toHaveBeenCalledWith({ error: 'Failed to record audit entry' });
+    });
+
+    it('requires an authenticated actor', async () => {
+      const deps = createDeps();
+      const { req, res, status } = createReqRes({ user: null });
+
+      await createAdminFlagsHandlers(deps).listFlags(req, res);
+
+      expect(status).toHaveBeenCalledWith(401);
+      expect(deps.listFlags).not.toHaveBeenCalled();
     });
 
     it('forwards the reason, source and owner filters', async () => {
