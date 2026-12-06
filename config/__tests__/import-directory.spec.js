@@ -123,6 +123,45 @@ describe('import-directory CLI', () => {
     expect(rows).toEqual([{ uid: 'jdoe1', dorm: 'Willets', room: '214' }, { uid: 'jroe1' }]);
   });
 
+  it('treats missing or non-boolean privacy flags as hidden and drops opted-out uids', async () => {
+    const file = path.join(workdir, 'flags.json');
+    const row = (uid, flags) => ({ ...snapshot[0], uid, ...flags });
+    fs.writeFileSync(
+      file,
+      JSON.stringify([
+        row('shown1', { showProfile: true, showDorm: true }),
+        row('nullprofile', { showProfile: null, showDorm: true }),
+        row('zeroprofile', { showProfile: 0, showDorm: true }),
+        row('noflags', { showProfile: undefined, showDorm: undefined }),
+        row('stringdorm', { showProfile: true, showDorm: '0' }),
+        row('optedout1', { showProfile: true, showDorm: true }),
+      ]),
+    );
+
+    const output = execFileSync(process.execPath, [script, file], {
+      cwd: path.resolve(__dirname, '..', '..'),
+      env: {
+        ...process.env,
+        MONGO_URI: mongoServer.getUri(),
+        NODE_ENV: 'test',
+        DIRECTORY_OPTOUT_UIDS: ' OptedOut1 ',
+      },
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    expect(output).toContain('Read 6 rows, 2 publishable entries');
+
+    const rows = await mongoose.connection.db
+      .collection('directoryentries')
+      .find({}, { projection: { _id: 0, uid: 1, dorm: 1, dormHidden: 1 } })
+      .sort({ uid: 1 })
+      .toArray();
+    expect(rows).toEqual([
+      { uid: 'shown1', dorm: 'Willets', dormHidden: false },
+      { uid: 'stringdorm', dormHidden: true },
+    ]);
+  });
+
   it('refuses an empty snapshot and leaves the directory untouched', async () => {
     const file = path.join(workdir, 'empty.json');
     fs.writeFileSync(file, '[]');
