@@ -78,6 +78,50 @@ class TempOutDir(unittest.TestCase):
         return {p.name for p in self.out.glob("*.md")}
 
 
+class FakeResponse:
+    def __init__(self, url, body=b"<html></html>", encoding="utf-8"):
+        self.url, self.body, self.encoding = url, body, encoding
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def raise_for_status(self):
+        pass
+
+    def iter_content(self, chunk_size):
+        for start in range(0, len(self.body), chunk_size):
+            yield self.body[start:start + chunk_size]
+
+
+class ScrapeWwwFetchTest(unittest.TestCase):
+    """The crawl stays on www.swarthmore.edu and refuses oversized pages."""
+
+    def fetch_with(self, response):
+        with mock.patch.object(scrape_www.session, "get", return_value=response):
+            return scrape_www.fetch(f"{WWW}/registrar")
+
+    def test_allowlist_rejects_other_hosts_and_schemes(self):
+        self.assertTrue(scrape_www.allowed(f"{WWW}/registrar/grades"))
+        self.assertFalse(scrape_www.allowed("https://evil.example/registrar/grades"))
+        self.assertFalse(scrape_www.allowed("https://www.swarthmore.edu.evil.example/registrar"))
+        self.assertFalse(scrape_www.allowed("http://www.swarthmore.edu/registrar/grades"))
+
+    def test_fetch_rejects_off_site_redirects(self):
+        with self.assertRaises(ValueError):
+            self.fetch_with(FakeResponse("https://evil.example/landing"))
+
+    def test_fetch_rejects_oversized_pages(self):
+        with mock.patch.object(scrape_www, "MAX_PAGE_BYTES", 10):
+            with self.assertRaises(ValueError):
+                self.fetch_with(FakeResponse(f"{WWW}/registrar", body=b"x" * 11))
+
+    def test_fetch_returns_on_site_body(self):
+        self.assertEqual(self.fetch_with(FakeResponse(f"{WWW}/registrar", body="caf\u00e9".encode())), "caf\u00e9")
+
+
 class ScrapeWwwTest(TempOutDir):
     module = scrape_www
 
