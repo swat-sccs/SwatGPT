@@ -103,6 +103,18 @@ describe('createAdminUsageHandlers', () => {
       expect(inverted.status).toHaveBeenCalledWith(400);
     });
 
+    it('rejects dates before 1970 or more than a year ahead', async () => {
+      const handlers = createAdminUsageHandlers(createDeps());
+      for (const query of [
+        { bucket: 'day', from: '-200000-01-01T00:00:00.000Z' },
+        { bucket: 'day', all: 'true', to: '+275760-01-01T00:00:00.000Z' },
+      ]) {
+        const { req, res, status } = createReqRes({ query });
+        await handlers.timeseries(req, res);
+        expect(status).toHaveBeenCalledWith(400);
+      }
+    });
+
     it('treats all=true as an unbounded lower edge', async () => {
       const deps = createDeps();
       const { req, res, status, json } = createReqRes({ query: { all: 'true', to: TO } });

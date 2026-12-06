@@ -40,6 +40,11 @@ const DAY_MS = 24 * HOUR_MS;
 const DEFAULT_RANGE_MS = DAY_MS;
 const ALL_TIME_FROM = new Date(0);
 const MAX_HOUR_BUCKET_RANGE_MS = 90 * DAY_MS;
+/**
+ * Latest accepted date. Timeseries responses emit one zero-filled point per bucket, so an
+ * unbounded year (e.g. +275760) would make the server build hundreds of millions of points.
+ */
+const MAX_FUTURE_MS = 366 * DAY_MS;
 const MAX_SEARCH_LENGTH = 200;
 const RECENT_CONVERSATIONS_LIMIT = 20;
 const BUCKETS = new Set<UsageBucket>(['hour', 'day']);
@@ -110,6 +115,9 @@ function parseDate(raw: string | undefined, fallback: Date, key: string): Parsed
   const date = new Date(raw);
   if (Number.isNaN(date.getTime())) {
     return { error: `Invalid "${key}": expected an ISO-8601 date` };
+  }
+  if (date.getTime() < ALL_TIME_FROM.getTime() || date.getTime() > Date.now() + MAX_FUTURE_MS) {
+    return { error: `Invalid "${key}": expected a date between 1970 and one year from now` };
   }
   return { value: date };
 }
