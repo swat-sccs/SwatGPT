@@ -85,6 +85,10 @@ jobs:
           NODE_ENV: development
         run: npx jest --ci --coverage=false src/components/Admin/
 
+      - name: 'eval: harness tests'
+        working-directory: eval
+        run: npm test
+
       - name: 'dash_mcp: typecheck and tests'
         working-directory: dash_mcp
         env:
@@ -97,3 +101,29 @@ jobs:
             -c 'SELECT pg_reload_conf()'
           npm run typecheck
           npm test
+
+  python:
+    name: Ingest and scraper tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: ingest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.7'
+
+      - name: 'ingest: unit tests'
+        run: uv run --frozen python -m unittest test_ingest
+
+      - name: 'scrapers: unit tests'
+        # The scrapers run outside the ingest project (see test_scrapers.py), so their
+        # dependencies are supplied the same way here.
+        run: uv run --no-project --with requests --with trafilatura --with html2text python -m unittest test_scrapers
