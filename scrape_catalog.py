@@ -12,7 +12,8 @@ scraped, for RAG ingestion.
 Every run re-fetches and overwrites each item, then prunes files that this run
 did not produce (older catalog years, renamed or removed items). An item that
 fails keeps its existing file, and pruning is skipped entirely when a program
-or course index could not be listed.
+or course index could not be listed or when more than MAX_PRUNE_RATIO (default
+0.2) of the files on disk would be removed.
 
 Usage: python3 scrape_catalog.py  (RESUME=1 skips items already on disk for the current catalog)
 Dependencies: requests, html2text
@@ -38,6 +39,7 @@ REQUEST_PACING = 1.0
 THROTTLE_INITIAL_WAIT = 60
 THROTTLE_MAX_WAIT = 480
 RESUME = os.environ.get("RESUME") == "1"
+MAX_PRUNE_RATIO = float(os.environ.get("MAX_PRUNE_RATIO", "0.2"))
 SCRAPED_AT = date.today().isoformat()
 KINDS = ("course", "program", "policy")
 POLICY_SECTIONS = (
@@ -233,7 +235,15 @@ class Run:
     def prune(self) -> list[Path]:
         if self.prune_blocked:
             return []
-        stale = [p for p in OUT_DIR.glob("*.md") if p.name not in self.kept]
+        existing = list(OUT_DIR.glob("*.md"))
+        stale = [p for p in existing if p.name not in self.kept]
+        # A truncated but non-empty index (e.g. pagination markup changed) would otherwise
+        # delete most of the catalog; set MAX_PRUNE_RATIO higher for a deliberate cleanup.
+        if existing and len(stale) > MAX_PRUNE_RATIO * len(existing):
+            self.prune_blocked = (
+                f"{len(stale)}/{len(existing)} files would be removed, over MAX_PRUNE_RATIO={MAX_PRUNE_RATIO}"
+            )
+            return []
         for path in stale:
             path.unlink()
         return stale
