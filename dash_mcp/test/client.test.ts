@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../src/config.js';
-import { DashClient, resultData } from '../src/upstream/client.js';
+import { DashClient, MAX_CACHE_ENTRIES, resultData } from '../src/upstream/client.js';
 
 describe('Dash GraphQL client', () => {
   it('sends required JSON headers and coalesces cached calls', async () => {
@@ -45,6 +45,22 @@ describe('Dash GraphQL client', () => {
     await expect(client.query('Test', 'query Test { result: test }')).rejects.toThrow('did not contain data.result');
     await expect(client.query('Test', 'query Test { result: test }')).rejects.toThrow('did not contain data.result');
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the response cache bounded and evicts the oldest window first', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => new Response(JSON.stringify({ data: { result: { id: 'ok' } } }), { status: 200 }));
+    const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: 'postgres://unused', POLLING_ENABLED: 'false' });
+    const client = new DashClient(config, fetchMock);
+
+    for (let day = 0; day <= MAX_CACHE_ENTRIES; day += 1) {
+      await client.query('Calendar', 'query Calendar { result: calendar }', { day });
+    }
+    expect(client.cacheSize).toBe(MAX_CACHE_ENTRIES);
+
+    await client.query('Calendar', 'query Calendar { result: calendar }', { day: MAX_CACHE_ENTRIES });
+    expect(fetchMock).toHaveBeenCalledTimes(MAX_CACHE_ENTRIES + 1);
+    await client.query('Calendar', 'query Calendar { result: calendar }', { day: 0 });
+    expect(fetchMock).toHaveBeenCalledTimes(MAX_CACHE_ENTRIES + 2);
   });
 });
 

@@ -12,6 +12,13 @@ interface CacheEntry {
   value: unknown;
 }
 
+/**
+ * Upper bound on cached upstream responses. Keys include query variables (calendar ids and
+ * date windows), so without a cap every distinct window a tool or poller asks for would stay
+ * in memory until the process restarts.
+ */
+export const MAX_CACHE_ENTRIES = 500;
+
 export class DashClient {
   readonly limit;
   private readonly cache = new Map<string, CacheEntry>();
@@ -41,7 +48,7 @@ export class DashClient {
         throw new Error(`Dash GraphQL error: ${envelope.errors.map((error) => error.message ?? 'unknown error').join('; ')}`);
       }
       if (envelope.data?.result == null) throw new Error('Dash GraphQL response did not contain data.result');
-      this.cache.set(key, { value: envelope.data.result, expiresAt: Date.now() + ttlSeconds * 1000 });
+      this.remember(key, envelope.data.result, ttlSeconds);
       return envelope.data.result;
     });
     this.pending.set(key, request);
@@ -60,12 +67,32 @@ export class DashClient {
     const value = await this.limit(() => this.requestJson<T>(url, {
       headers: { accept: 'application/json', 'user-agent': 'swatgpt-mcp/0.1 (public Swarthmore Dash reader)' },
     }));
-    this.cache.set(key, { value, expiresAt: Date.now() + ttlSeconds * 1000 });
+    this.remember(key, value, ttlSeconds);
     return value;
   }
 
   clearCache() {
     this.cache.clear();
+  }
+
+  get cacheSize(): number {
+    return this.cache.size;
+  }
+
+  /** Stores a response, first dropping expired entries and then the oldest ones once the cap is reached. */
+  private remember(key: string, value: unknown, ttlSeconds: number): void {
+    const now = Date.now();
+    this.cache.delete(key);
+    if (this.cache.size >= MAX_CACHE_ENTRIES) {
+      for (const [cachedKey, entry] of this.cache) {
+        if (entry.expiresAt <= now) this.cache.delete(cachedKey);
+      }
+      for (const cachedKey of this.cache.keys()) {
+        if (this.cache.size < MAX_CACHE_ENTRIES) break;
+        this.cache.delete(cachedKey);
+      }
+    }
+    this.cache.set(key, { value, expiresAt: now + ttlSeconds * 1000 });
   }
 
   private async requestJson<T>(url: string, init: RequestInit): Promise<T> {
