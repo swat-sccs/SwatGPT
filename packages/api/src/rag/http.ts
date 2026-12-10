@@ -2,10 +2,15 @@ export async function postJson<TResponse>(
   url: string,
   body: object,
   signal: AbortSignal,
+  apiKey?: string,
 ): Promise<TResponse> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
   const response = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify(body),
     signal,
   });

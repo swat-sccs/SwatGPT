@@ -23,6 +23,7 @@ uv run --no-project --with requests --with trafilatura --with html2text \
 | Variable | Default |
 |---|---|
 | `TEI_EMBEDDINGS_URL` | `http://loon.sccs.swarthmore.edu:8001` |
+| `TEI_EMBEDDINGS_API_KEY` | unset (sent as `Authorization: Bearer <key>` when set) |
 | `QDRANT_URL` | `http://localhost:6333` |
 | `INFORMATION_DIR` | `../information` (relative to this directory) |
 | `EMBED_BATCH_SIZE` | `32` (TEI `max_client_batch_size`) |

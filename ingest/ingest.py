@@ -21,6 +21,8 @@ from llama_index.core.schema import Document, MetadataMode
 from llama_index.core.node_parser import MarkdownNodeParser, SentenceSplitter
 
 TEI_URL = os.environ.get("TEI_EMBEDDINGS_URL", "http://loon.sccs.swarthmore.edu:8001").rstrip("/")
+TEI_API_KEY = os.environ.get("TEI_EMBEDDINGS_API_KEY") or None
+TEI_HEADERS = {"Authorization": f"Bearer {TEI_API_KEY}"} if TEI_API_KEY else {}
 QDRANT_URL = os.environ.get("QDRANT_URL", "http://localhost:6333")
 INFORMATION_DIR = Path(
     os.environ.get("INFORMATION_DIR", str(Path(__file__).resolve().parent.parent / "information"))
@@ -161,13 +163,13 @@ def _selfcheck():
 
 
 def check_tei(client):
-    resp = client.get(f"{TEI_URL}/health")
+    resp = client.get(f"{TEI_URL}/health", headers=TEI_HEADERS)
     if resp.status_code != 200:
         sys.exit(f"TEI health check failed at {TEI_URL}/health: HTTP {resp.status_code}")
 
 
 def embed_batch(client, texts):
-    resp = client.post(f"{TEI_URL}/v1/embeddings", json={"input": texts})
+    resp = client.post(f"{TEI_URL}/v1/embeddings", json={"input": texts}, headers=TEI_HEADERS)
     resp.raise_for_status()
     data = sorted(resp.json()["data"], key=lambda item: item["index"])
     return [item["embedding"] for item in data]
