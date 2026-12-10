@@ -50,7 +50,12 @@ describe('selectTop', () => {
     const scores = candidates.map((_, index) => ({ index, score: 0.95 - index * 0.05 }));
     const expected = librechatApi.selectTopChunks(
       candidates.map(({ chunk: entry, lexicalRank }) => ({
-        payload: { text: entry.text, title: entry.title, source: entry.source, section: entry.section },
+        payload: {
+          text: entry.text,
+          title: entry.title,
+          source: entry.source,
+          section: entry.section,
+        },
         lexicalRank,
       })),
       scores,

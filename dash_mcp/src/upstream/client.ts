@@ -17,11 +17,19 @@ export class DashClient {
   private readonly cache = new Map<string, CacheEntry>();
   private readonly pending = new Map<string, Promise<unknown>>();
 
-  constructor(private readonly config: Config, private readonly fetchImpl: typeof fetch = fetch) {
+  constructor(
+    private readonly config: Config,
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {
     this.limit = pLimit(config.upstreamConcurrency);
   }
 
-  async query<T>(operationName: string, query: string, variables: Record<string, unknown> = {}, ttlSeconds = 60): Promise<T> {
+  async query<T>(
+    operationName: string,
+    query: string,
+    variables: Record<string, unknown> = {},
+    ttlSeconds = 60,
+  ): Promise<T> {
     const key = `${operationName}:${stableStringify(variables)}`;
     const cached = this.cache.get(key);
     if (cached && cached.expiresAt > Date.now()) return cached.value as T;
@@ -29,37 +37,57 @@ export class DashClient {
     if (existing) return existing as Promise<T>;
 
     const request = this.limit(async () => {
-      const params = new URLSearchParams({ query, operationName, variables: JSON.stringify(variables) });
-      const envelope = await this.requestJson<GraphqlEnvelope>(`${this.config.dashBaseUrl}/graphql?${params.toString()}`, {
-        headers: {
-          accept: 'application/json',
-          'content-type': 'application/json',
-          'user-agent': 'swatgpt-mcp/0.1 (public Swarthmore Dash reader)',
-        },
+      const params = new URLSearchParams({
+        query,
+        operationName,
+        variables: JSON.stringify(variables),
       });
+      const envelope = await this.requestJson<GraphqlEnvelope>(
+        `${this.config.dashBaseUrl}/graphql?${params.toString()}`,
+        {
+          headers: {
+            accept: 'application/json',
+            'content-type': 'application/json',
+            'user-agent': 'swatgpt-mcp/0.1 (public Swarthmore Dash reader)',
+          },
+        },
+      );
       if (envelope.errors?.length) {
-        throw new Error(`Dash GraphQL error: ${envelope.errors.map((error) => error.message ?? 'unknown error').join('; ')}`);
+        throw new Error(
+          `Dash GraphQL error: ${envelope.errors.map((error) => error.message ?? 'unknown error').join('; ')}`,
+        );
       }
-      if (envelope.data?.result == null) throw new Error('Dash GraphQL response did not contain data.result');
-      this.cache.set(key, { value: envelope.data.result, expiresAt: Date.now() + ttlSeconds * 1000 });
+      if (envelope.data?.result == null)
+        throw new Error('Dash GraphQL response did not contain data.result');
+      this.cache.set(key, {
+        value: envelope.data.result,
+        expiresAt: Date.now() + ttlSeconds * 1000,
+      });
       return envelope.data.result;
     });
     this.pending.set(key, request);
     try {
-      return await request as T;
+      return (await request) as T;
     } finally {
       this.pending.delete(key);
     }
   }
 
   async getJson<T>(path: string, ttlSeconds = 300): Promise<T> {
-    const url = path.startsWith('http') ? path : `${this.config.dashBaseUrl}${path.startsWith('/') ? '' : '/'}${path}`;
+    const url = path.startsWith('http')
+      ? path
+      : `${this.config.dashBaseUrl}${path.startsWith('/') ? '' : '/'}${path}`;
     const key = `GET:${url}`;
     const cached = this.cache.get(key);
     if (cached && cached.expiresAt > Date.now()) return cached.value as T;
-    const value = await this.limit(() => this.requestJson<T>(url, {
-      headers: { accept: 'application/json', 'user-agent': 'swatgpt-mcp/0.1 (public Swarthmore Dash reader)' },
-    }));
+    const value = await this.limit(() =>
+      this.requestJson<T>(url, {
+        headers: {
+          accept: 'application/json',
+          'user-agent': 'swatgpt-mcp/0.1 (public Swarthmore Dash reader)',
+        },
+      }),
+    );
     this.cache.set(key, { value, expiresAt: Date.now() + ttlSeconds * 1000 });
     return value;
   }
@@ -81,7 +109,7 @@ export class DashClient {
           if (!retryable || attempt === this.config.upstreamRetries) throw error;
           lastError = error;
         } else {
-          return await response.json() as T;
+          return (await response.json()) as T;
         }
       } catch (error) {
         lastError = error instanceof Error ? error : new Error(String(error));
@@ -89,12 +117,20 @@ export class DashClient {
           lastError = new Error(`Dash request timed out after ${this.config.upstreamTimeoutMs}ms`);
           lastError.name = 'TimeoutError';
         }
-        if (attempt === this.config.upstreamRetries || (lastError.name !== 'AbortError' && /HTTP 4\d\d/.test(lastError.message))) throw lastError;
+        if (
+          attempt === this.config.upstreamRetries ||
+          (lastError.name !== 'AbortError' && /HTTP 4\d\d/.test(lastError.message))
+        )
+          throw lastError;
       } finally {
         clearTimeout(timer);
       }
       const delay = Math.min(2_000, 150 * 2 ** attempt) + Math.floor(Math.random() * 100);
-      log('warn', 'Retrying Dash request', { attempt: attempt + 1, delay, reason: lastError?.message });
+      log('warn', 'Retrying Dash request', {
+        attempt: attempt + 1,
+        delay,
+        reason: lastError?.message,
+      });
       await new Promise((resolve) => setTimeout(resolve, delay));
     }
     throw lastError ?? new Error('Dash request failed');

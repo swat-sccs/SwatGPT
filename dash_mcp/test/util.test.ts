@@ -1,11 +1,23 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { campusDayRange, cleanText, contentHash, currentLogLevel, log, normalizeRawRecord, setLogLevel } from '../src/util.js';
+import {
+  campusDayRange,
+  cleanText,
+  contentHash,
+  currentLogLevel,
+  log,
+  normalizeRawRecord,
+  setLogLevel,
+} from '../src/util.js';
 
 describe('utility normalization', () => {
   it('normalizes HTML and strips subscription/edit-only fields', () => {
     const record = normalizeRawRecord('events', 'SwatCentral', {
-      id: 'event-1', title: '<strong>Lecture</strong>', description: '<p>Hello&nbsp;campus</p>',
-      startdate: '2026-08-20T18:00:00-04:00', subscribeKey: 'secretish', editurl: 'https://example/edit',
+      id: 'event-1',
+      title: '<strong>Lecture</strong>',
+      description: '<p>Hello&nbsp;campus</p>',
+      startdate: '2026-08-20T18:00:00-04:00',
+      subscribeKey: 'secretish',
+      editurl: 'https://example/edit',
     });
     expect(record.title).toBe('Lecture');
     expect(record.description).toBe('Hello campus');

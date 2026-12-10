@@ -19,7 +19,9 @@ describe('replaceSourceRecords failure handling', () => {
     };
     vi.spyOn(store.pool, 'connect').mockResolvedValue(client as never);
 
-    await expect(store.replaceSourceRecords('news', 'News', [])).rejects.toThrow('duplicate key value');
+    await expect(store.replaceSourceRecords('news', 'News', [])).rejects.toThrow(
+      'duplicate key value',
+    );
 
     expect(client.query).toHaveBeenCalledWith('ROLLBACK');
     expect(client.release).toHaveBeenCalledOnce();

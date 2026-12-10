@@ -3,8 +3,8 @@ import { Table, TableBody, TableHeader } from '@librechat/client';
 import { ConversationHeadRow, ConversationRow, userConversationsPath } from './Rows';
 import { AdminCapability, Require, useAdminAccess } from './access';
 import { Loading, ErrorState, Empty } from './States';
-import { RangePicker, useRange } from './Range';
 import { useAdminUsageUser } from '~/data-provider';
+import { RangePicker, useRange } from './Range';
 import { useLocalize } from '~/hooks';
 import Moderation from './Moderation';
 import { Tiles } from './Tile';
@@ -29,7 +29,7 @@ function Content({ userId }: { userId: string }) {
             )}
           </h2>
           {detail && (
-            <p className="text-sm text-text-secondary">
+            <p className="text-text-secondary text-sm">
               {detail.user.email}
               {' · '}
               {detail.user.role}
@@ -50,13 +50,13 @@ function Content({ userId }: { userId: string }) {
               <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
                 <h3
                   id="admin-user-conversations"
-                  className="text-sm font-medium text-text-secondary"
+                  className="text-text-secondary text-sm font-medium"
                 >
                   {localize('com_admin_section_recent_conversations')}
                 </h3>
                 <Link
                   to={userConversationsPath(userId)}
-                  className="text-xs text-text-secondary hover:underline"
+                  className="text-text-secondary text-xs hover:underline"
                 >
                   {localize('com_admin_user_all_conversations')}
                 </Link>

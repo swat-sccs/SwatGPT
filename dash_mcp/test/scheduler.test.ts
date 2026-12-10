@@ -36,19 +36,25 @@ describe('PollScheduler', () => {
     await vi.advanceTimersByTimeAsync(250);
     await scheduler.stop();
 
-    expect(await metrics.render()).toMatch(/swatgpt_mcp_poll_duration_seconds_count\{kind="alerts"\} [1-9]/);
+    expect(await metrics.render()).toMatch(
+      /swatgpt_mcp_poll_duration_seconds_count\{kind="alerts"\} [1-9]/,
+    );
   });
 
   it('stop() waits for the job that is executing', async () => {
     let finish!: () => void;
-    const inFlight = new Promise<void>((resolve) => { finish = resolve; });
+    const inFlight = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
     const { scheduler } = build(vi.fn().mockReturnValue(inFlight));
     scheduler.start();
     await vi.advanceTimersByTimeAsync(250);
     expect(scheduler.activeJobs).toBe(1);
 
     let stopped = false;
-    const stopping = scheduler.stop().then(() => { stopped = true; });
+    const stopping = scheduler.stop().then(() => {
+      stopped = true;
+    });
     await vi.advanceTimersByTimeAsync(10);
     expect(stopped).toBe(false);
 
@@ -60,7 +66,9 @@ describe('PollScheduler', () => {
 
   it('never reschedules once stopped, even for a job that finished after stop()', async () => {
     let finish!: () => void;
-    const inFlight = new Promise<void>((resolve) => { finish = resolve; });
+    const inFlight = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
     const getAlerts = vi.fn().mockReturnValueOnce(inFlight).mockResolvedValue(undefined);
     const { scheduler, service } = build(getAlerts);
     scheduler.start();
@@ -78,11 +86,18 @@ describe('PollScheduler', () => {
 
 function build(getAlerts: ReturnType<typeof vi.fn>) {
   const config = loadConfig({
-    NODE_ENV: 'test', DATABASE_URL: 'postgres://unused', POLLING_ENABLED: 'true',
+    NODE_ENV: 'test',
+    DATABASE_URL: 'postgres://unused',
+    POLLING_ENABLED: 'true',
     ALERT_POLL_INTERVAL_SECONDS: String(ALERT_INTERVAL_MS / 1000),
   });
   const service = {
-    store: { withJobLock: vi.fn(async (_job: string, task: (runId: string) => Promise<void>) => { await task('1'); return true; }) },
+    store: {
+      withJobLock: vi.fn(async (_job: string, task: (runId: string) => Promise<void>) => {
+        await task('1');
+        return true;
+      }),
+    },
     registry: () => ({ hashes: ['test'] }),
     getAlerts,
     syncRealtime: vi.fn().mockResolvedValue(undefined),

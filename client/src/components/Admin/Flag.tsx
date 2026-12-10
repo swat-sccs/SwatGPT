@@ -38,25 +38,25 @@ function FlagItem({
   const failed = resolve.isError && resolve.variables === flag.id;
   const context = flagContext(flag, localize('com_admin_untitled'));
   return (
-    <li className="flex flex-wrap items-center gap-3 rounded-lg border border-border-light p-3 text-sm">
+    <li className="border-border-light flex flex-wrap items-center gap-3 rounded-lg border p-3 text-sm">
       <Pill tone={flag.resolvedAt ? 'neutral' : 'warning'}>
         {localize(flag.source === 'manual' ? 'com_admin_flag_manual' : 'com_admin_flag_keyword')}
       </Pill>
       <div className="min-w-0 flex-1">
         <p className="text-text-primary">{flag.reason}</p>
-        {context && <p className="truncate text-xs text-text-secondary">{context}</p>}
+        {context && <p className="text-text-secondary truncate text-xs">{context}</p>}
         {linkConversation && (
           <Link
             to={conversationPath(flag.conversationId)}
-            className="text-xs text-text-secondary hover:underline"
+            className="text-text-secondary text-xs hover:underline"
           >
             {localize('com_admin_flag_open_conversation')}
           </Link>
         )}
       </div>
-      <When iso={flag.createdAt} className="text-xs text-text-tertiary" />
+      <When iso={flag.createdAt} className="text-text-tertiary text-xs" />
       {flag.resolvedAt ? (
-        <span className="text-xs text-text-secondary">
+        <span className="text-text-secondary text-xs">
           {localize('com_admin_flag_resolved_at', { 0: formatDate(flag.resolvedAt) })}
         </span>
       ) : (

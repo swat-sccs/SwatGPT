@@ -1,4 +1,3 @@
-import { expect, test } from '@playwright/test';
 import type { TStartupConfig } from 'librechat-data-provider';
 import type { Page } from '@playwright/test';
 import { getPrimaryE2EUser } from '../../setup/users.mock';
@@ -11,6 +10,7 @@ import {
   selectModelSpec,
   sendMessage,
 } from './helpers';
+import { expect, test } from './fixtures';
 
 /** Label of the `softDefault: true` spec in e2e/config/librechat.e2e.yaml. */
 const SOFT_DEFAULT_LABEL = 'E2E Soft Default';
@@ -262,7 +262,11 @@ test.describe('soft default model spec', () => {
     const main = page.getByRole('main');
     const composer = page.getByRole('textbox', { name: 'Message input' });
     const user = getPrimaryE2EUser();
-    await expect(composer).toHaveAttribute('placeholder', /Mock Provider A/, { timeout: 15000 });
+    // The placeholder mirrors the sender chain, so a spec-launched chat shows the
+    // spec label (matching the model selector), not the endpoint's display label.
+    await expect(composer).toHaveAttribute('placeholder', new RegExp(SOFT_DEFAULT_LABEL), {
+      timeout: 15000,
+    });
     await expect(main).toContainText(user.name, { timeout: 15000 });
     await expect(main).not.toContainText(agentName);
     await expect(main).not.toContainText(agentDescription);

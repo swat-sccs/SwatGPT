@@ -7,18 +7,27 @@ import type { ClientOptions } from '@librechat/agents';
 import type { EndpointDbMethods, OpenAIConfiguration, ServerRequest } from '~/types';
 import type { ActivityLabelLLM } from './runtime';
 import { getProviderConfig } from '~/endpoints/config/providers';
+import { createSafeUser, createSafeAgent } from '~/utils/env';
+import { resolveRequestTenantId } from '~/middleware/tenant';
 import { resolveConfigHeaders } from '~/utils/headers';
 import { omitTitleOptions } from '~/agents/client';
-import { createSafeUser } from '~/utils/env';
 
-/** Additive phase fields may precede the rebuilt data-provider artifact in a
- *  package-local typecheck, so keep the endpoint view structural here. */
+/** Additive label fields may precede the rebuilt data-provider artifact in a
+ * package-local typecheck, so keep the endpoint view structural here. */
 type ActivityEndpoint = TEndpoint & {
   activityPhaseLabel?: boolean;
   activityPhaseModel?: string;
   activityPhaseEndpoint?: string;
   activityPhasePrompt?: string;
   activityPhaseMaxPerRun?: number;
+  reasoningLabel?: boolean;
+  reasoningLabelModel?: string;
+  reasoningLabelEndpoint?: string;
+  reasoningLabelPrompt?: string;
+  reasoningLabelMinChars?: number;
+  reasoningLabelUpdateChars?: number;
+  reasoningLabelUpdateIntervalMs?: number;
+  reasoningLabelMaxPerRun?: number;
 };
 
 /** Cache-token details in the LangChain-standard normalized shape. */
@@ -40,7 +49,7 @@ export interface CollectedMetadataEntry {
     cache_creation_input_tokens?: number;
     cache_read_input_tokens?: number;
     /** OpenAI raw usage. */
-    prompt_tokens_details?: { cached_tokens?: number };
+    prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number };
   };
   tokenUsage?: { promptTokens?: number; completionTokens?: number };
   usage_metadata?: {
@@ -80,7 +89,16 @@ export function mapCollectedMetadataToUsage(
         item.usage.completion_tokens ?? item.usage.output_tokens ?? item.usage.outputTokens;
       cache_read =
         item.usage.cache_read_input_tokens ?? item.usage.prompt_tokens_details?.cached_tokens;
-      cache_creation = item.usage.cache_creation_input_tokens;
+      cache_creation =
+        item.usage.cache_creation_input_tokens ??
+        item.usage.prompt_tokens_details?.cache_write_tokens;
+      const anthropic =
+        item.usage.cache_read_input_tokens != null ||
+        item.usage.cache_creation_input_tokens != null;
+      if (anthropic && input_tokens != null) {
+        /** Anthropic reports input apart from its cache counts; the normalized shape counts them inside. */
+        input_tokens += (cache_read ?? 0) + (cache_creation ?? 0);
+      }
     } else if (item.tokenUsage) {
       input_tokens = item.tokenUsage.promptTokens;
       output_tokens = item.tokenUsage.completionTokens;
@@ -102,6 +120,7 @@ export function mapCollectedMetadataToUsage(
 
 /** The agent fields the label model resolution needs. */
 export interface ActivityLabelAgent {
+  id?: string;
   endpoint?: string;
   provider?: string;
   model?: string;
@@ -154,14 +173,22 @@ export interface ResolvedActivityPhaseConfig {
   charLimit?: number;
 }
 
-/**
- * Reads the per-endpoint `activity*` settings, mirroring how titles resolve
- * theirs: an `endpoints.all` block wins over the named endpoint, which wins
- * over a custom endpoint's own config.
- */
+/** Effective live reasoning-label settings for one endpoint. */
+export interface ResolvedReasoningLabelConfig {
+  enabled: boolean;
+  model?: string;
+  endpoint?: string;
+  prompt?: string;
+  minChars?: number;
+  updateChars?: number;
+  updateIntervalMs?: number;
+  maxPerRun?: number;
+}
+
 /**
  * Reads ONE endpoint setting, global-then-named, rather than picking a whole
- * config object.
+ * config object — the same per-field resolution titles use
+ * (`resolveTitleConfig`).
  *
  * Selecting wholesale means any `endpoints.all` block — even one carrying
  * nothing but `headers` — shadows the named/custom endpoint entirely, so a
@@ -234,6 +261,26 @@ export function resolveActivityPhaseConfig(
   };
 }
 
+export function resolveReasoningLabelConfig(
+  appConfig: AppConfig | undefined,
+  endpoint: string,
+  customEndpointConfig?: Partial<TEndpoint>,
+  publicEndpoint?: string,
+): ResolvedReasoningLabelConfig {
+  const pick = <K extends keyof ActivityEndpoint>(key: K): ActivityEndpoint[K] | undefined =>
+    pickEndpointField(appConfig, endpoint, customEndpointConfig, key, publicEndpoint);
+  return {
+    enabled: pick('reasoningLabel') === true,
+    model: pick('reasoningLabelModel') ?? pick('activityModel'),
+    endpoint: pick('reasoningLabelEndpoint') ?? pick('activityEndpoint'),
+    prompt: pick('reasoningLabelPrompt'),
+    minChars: pick('reasoningLabelMinChars'),
+    updateChars: pick('reasoningLabelUpdateChars'),
+    updateIntervalMs: pick('reasoningLabelUpdateIntervalMs'),
+    maxPerRun: pick('reasoningLabelMaxPerRun'),
+  };
+}
+
 /**
  * Resolves provider + client options for the label model, mirroring
  * `titleConvo`'s resolution. Model precedence: the endpoint's
@@ -249,23 +296,37 @@ export async function resolveActivityLabelModel({
   ids,
   db,
   phase = false,
-}: ResolveActivityLabelModelParams & { phase?: boolean }): Promise<ActivityLabelLLM> {
+  reasoning = false,
+}: ResolveActivityLabelModelParams & {
+  phase?: boolean;
+  reasoning?: boolean;
+}): Promise<ActivityLabelLLM> {
   const appConfig = req.config as AppConfig | undefined;
   const agentEndpoint = agent.endpoint ?? '';
   let providerConfig = getProviderConfig({ provider: agentEndpoint, appConfig });
-  const activity = phase
-    ? resolveActivityPhaseConfig(
-        appConfig,
-        agentEndpoint,
-        providerConfig.customEndpointConfig,
-        publicEndpoint,
-      )
-    : resolveActivityConfig(
-        appConfig,
-        agentEndpoint,
-        providerConfig.customEndpointConfig,
-        publicEndpoint,
-      );
+  let activity: ResolvedActivityConfig | ResolvedActivityPhaseConfig | ResolvedReasoningLabelConfig;
+  if (reasoning) {
+    activity = resolveReasoningLabelConfig(
+      appConfig,
+      agentEndpoint,
+      providerConfig.customEndpointConfig,
+      publicEndpoint,
+    );
+  } else if (phase) {
+    activity = resolveActivityPhaseConfig(
+      appConfig,
+      agentEndpoint,
+      providerConfig.customEndpointConfig,
+      publicEndpoint,
+    );
+  } else {
+    activity = resolveActivityConfig(
+      appConfig,
+      agentEndpoint,
+      providerConfig.customEndpointConfig,
+      publicEndpoint,
+    );
+  }
 
   /**
    * Captured from the ORIGINATING endpoint, before any `activityEndpoint`
@@ -289,8 +350,14 @@ export async function resolveActivityLabelModel({
       providerConfig = getProviderConfig({ provider: activity.endpoint, appConfig });
       endpoint = activity.endpoint;
     } catch (error) {
+      let endpointField = 'activityEndpoint';
+      if (reasoning) {
+        endpointField = 'reasoningLabelEndpoint';
+      } else if (phase) {
+        endpointField = 'activityPhaseEndpoint';
+      }
       logger.warn(
-        `[activityLabels] Unknown activityEndpoint "${activity.endpoint}", falling back to "${agentEndpoint}"`,
+        `[activityLabels] Unknown ${endpointField} "${activity.endpoint}", falling back to "${agentEndpoint}"`,
         error,
       );
       providerConfig = getProviderConfig({ provider: agentEndpoint, appConfig });
@@ -422,7 +489,9 @@ export async function resolveActivityLabelModel({
   resolveConfigHeaders({
     llmConfig: clientOptions,
     user: createSafeUser(req.user as IUser | undefined),
+    tenantId: resolveRequestTenantId(req),
     body: ids,
+    agent: createSafeAgent(agent),
   });
   return {
     provider,
@@ -438,6 +507,13 @@ export function resolveActivityPhaseLabelModel(
   params: ResolveActivityLabelModelParams,
 ): Promise<ActivityLabelLLM> {
   return resolveActivityLabelModel({ ...params, phase: true });
+}
+
+/** Reasoning-label model resolution shares credentials and sanitization with activity labels. */
+export function resolveReasoningLabelModel(
+  params: ResolveActivityLabelModelParams,
+): Promise<ActivityLabelLLM> {
+  return resolveActivityLabelModel({ ...params, reasoning: true });
 }
 
 /**

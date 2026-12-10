@@ -51,12 +51,20 @@ async function main() {
 }
 
 /** Stops polling and the listener together, then the pool once no job can still use it. */
-async function shutdown(signal: string, scheduler: PollScheduler, http: SwatHttpServer, store: PgStore): Promise<number> {
+async function shutdown(
+  signal: string,
+  scheduler: PollScheduler,
+  http: SwatHttpServer,
+  store: PgStore,
+): Promise<number> {
   log('info', 'Shutting down', { signal });
   const steps = await Promise.allSettled([scheduler.stop(), http.close()]);
-  steps.push(...await Promise.allSettled([store.close()]));
-  const failures = steps.filter((step): step is PromiseRejectedResult => step.status === 'rejected');
-  for (const failure of failures) log('error', 'Shutdown step failed', { error: describe(failure.reason) });
+  steps.push(...(await Promise.allSettled([store.close()])));
+  const failures = steps.filter(
+    (step): step is PromiseRejectedResult => step.status === 'rejected',
+  );
+  for (const failure of failures)
+    log('error', 'Shutdown step failed', { error: describe(failure.reason) });
   return failures.length ? 1 : 0;
 }
 
@@ -66,13 +74,14 @@ async function recordPid(): Promise<void> {
     await writeFile(DEFAULT_PID_FILE, String(process.pid), 'utf8');
   } catch (error) {
     log('warn', 'Could not write the PID file; the watchdog will fall back to signalling PID 1', {
-      path: DEFAULT_PID_FILE, error: describe(error),
+      path: DEFAULT_PID_FILE,
+      error: describe(error),
     });
   }
 }
 
 function describe(error: unknown): string {
-  return error instanceof Error ? error.stack ?? error.message : String(error);
+  return error instanceof Error ? (error.stack ?? error.message) : String(error);
 }
 
 main().catch((error) => {
