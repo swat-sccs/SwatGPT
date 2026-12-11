@@ -166,6 +166,16 @@ const INDEX_BUILD_HELPER = 'packages/data-schemas/src/utils/retry.ts';
 const INDEX_BUILD_WRAPPER = 'buildIndexWithRetry';
 /** Modules that name forbidden operators in order to reject them. */
 const OPERATOR_GUARDS = new Set(['packages/data-schemas/src/tenant/probe.ts']);
+/**
+ * SwatGPT fork: admin oversight/usage modules that rely on MongoDB-only
+ * aggregation ($percentile, $dateTrunc, $facet, $$NOW, pipeline updates).
+ * SwatGPT deploys on MongoDB 8 (see deploy-compose.yml), not DocumentDB.
+ */
+const SWATGPT_MONGODB_ONLY = new Set([
+  'packages/data-schemas/src/methods/flag.ts',
+  'packages/data-schemas/src/methods/generation.ts',
+  'packages/data-schemas/src/methods/oversight.ts',
+]);
 
 function collectSourceFiles(directory: string, found: string[] = []): string[] {
   for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
@@ -875,9 +885,10 @@ function findRawIndexBuilds(sourceFile: ts.SourceFile): string[] {
 
 describe('Amazon DocumentDB compatibility', () => {
   /** Each file is read and parsed once; every detector walks the same tree. */
-  const parsedSources = SCAN_ROOTS.flatMap((root) => collectSourceFiles(root)).map((file) =>
-    parse(path.relative(REPO_ROOT, file).split(path.sep).join('/'), fs.readFileSync(file, 'utf8')),
-  );
+  const parsedSources = SCAN_ROOTS.flatMap((root) => collectSourceFiles(root))
+    .map((file) => ({ file, relative: path.relative(REPO_ROOT, file).split(path.sep).join('/') }))
+    .filter(({ relative }) => !SWATGPT_MONGODB_ONLY.has(relative))
+    .map(({ file, relative }) => parse(relative, fs.readFileSync(file, 'utf8')));
 
   it('scans the backend workspaces', () => {
     expect(parsedSources.length).toBeGreaterThan(0);
