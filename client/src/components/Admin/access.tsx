@@ -2,8 +2,8 @@ import { useMemo, useCallback } from 'react';
 import { Navigate } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { useAdminCapabilities } from '~/data-provider';
-import { useLocalize } from '~/hooks';
 import { Loading, ErrorState } from './States';
+import { useLocalize } from '~/hooks';
 
 export const AdminCapability = {
   ACCESS: 'access:admin',
@@ -74,7 +74,7 @@ export function Require({
   return (
     <p
       role="note"
-      className="rounded-lg border border-border-medium p-4 text-sm text-text-secondary"
+      className="border-border-medium text-text-secondary rounded-lg border p-4 text-sm"
     >
       {localize('com_admin_no_permission', { 0: capability })}
     </p>

@@ -19,6 +19,7 @@ if (!baseDir || !currentDir) {
 
 const errors = [];
 const placeholderPattern = /\{\{[^{}]+\}\}|\{[^{}]+\}|%[-+0-9.#]*[a-zA-Z]/g;
+const pluralSuffixPattern = /_(zero|one|two|few|many|other)$/;
 
 async function jsonFiles(directory, relative = '') {
   const entries = await readdir(path.join(directory, relative), { withFileTypes: true });
@@ -51,25 +52,29 @@ function flatten(value, prefix = '', output = new Map()) {
   return output;
 }
 
-function placeholders(value) {
-  return (value.match(placeholderPattern) ?? []).sort().join('\u0000');
+/**
+ * i18next passes `count` to every plural form, so a locale may spell it out where English
+ * writes the number (`_one`: "1 chat") and omit it where its own grammar does not need it.
+ */
+function placeholders(value, key) {
+  const matches = value.match(placeholderPattern) ?? [];
+  const ignoreCount = pluralSuffixPattern.test(key);
+  return matches
+    .filter((match) => !ignoreCount || match.replace(/\s/g, '') !== '{{count}}')
+    .sort()
+    .join('\u0000');
+}
+
+function boundaryWhitespace(value) {
+  return [value.match(/^\s*/u)?.[0] ?? '', value.match(/\s*$/u)?.[0] ?? ''].join('\u0000');
 }
 
 function compareFile(relative, base, current) {
   const baseValues = flatten(base);
   const currentValues = flatten(current);
-  for (const [key, baseValue] of baseValues) {
+  for (const [key] of baseValues) {
     if (!currentValues.has(key)) {
       errors.push(`${relative}: deleted key ${key}`);
-      continue;
-    }
-    const currentValue = currentValues.get(key);
-    if (typeof baseValue !== 'string' || typeof currentValue !== 'string') continue;
-    if (placeholders(baseValue) !== placeholders(currentValue)) {
-      errors.push(`${relative}: changed placeholders for ${key}`);
-    }
-    if (currentValue !== baseValue && currentValue !== currentValue.trim()) {
-      errors.push(`${relative}: introduced leading/trailing whitespace for ${key}`);
     }
   }
 }
@@ -95,7 +100,10 @@ for (const relative of baseFiles) {
 
 const englishRelative = path.join('en', 'translation.json');
 if (currentSet.has(englishRelative)) {
-  const english = await loadJson(path.join(currentDir, englishRelative), `download/${englishRelative}`);
+  const english = await loadJson(
+    path.join(currentDir, englishRelative),
+    `download/${englishRelative}`,
+  );
   if (english !== null) {
     const englishValues = flatten(english);
     for (const relative of currentFiles) {
@@ -106,8 +114,13 @@ if (currentSet.has(englishRelative)) {
         const source = englishValues.get(key);
         const baseline = baselineValuesByFile.get(relative)?.get(key);
         const changedSinceBaseline = baseline === undefined || baseline !== value;
-        if (changedSinceBaseline && typeof source === 'string' && typeof value === 'string' && placeholders(source) !== placeholders(value)) {
-          errors.push(`${relative}: placeholder mismatch with English for ${key}`);
+        if (changedSinceBaseline && typeof source === 'string' && typeof value === 'string') {
+          if (placeholders(source, key) !== placeholders(value, key)) {
+            errors.push(`${relative}: placeholder mismatch with English for ${key}`);
+          }
+          if (value !== value.trim() && boundaryWhitespace(source) !== boundaryWhitespace(value)) {
+            errors.push(`${relative}: introduced leading/trailing whitespace for ${key}`);
+          }
         }
       }
     }

@@ -8,17 +8,24 @@ export class PollScheduler {
   private readonly running = new Set<Promise<void>>();
   private stopped = false;
 
-  constructor(private readonly config: Config, private readonly service: SwatService) {}
+  constructor(
+    private readonly config: Config,
+    private readonly service: SwatService,
+  ) {}
 
   start() {
     if (!this.config.pollingEnabled) {
       log('info', 'Background polling is disabled');
       return;
     }
-    this.schedule('alerts', this.config.alertPollMs, () => this.service.getAlerts(100, true).then(() => undefined));
+    this.schedule('alerts', this.config.alertPollMs, () =>
+      this.service.getAlerts(100, true).then(() => undefined),
+    );
     this.schedule('realtime', this.config.realtimePollMs, () => this.service.syncRealtime());
     this.schedule('content', this.config.contentPollMs, () => this.service.syncContent());
-    this.schedule('configuration', this.config.configPollMs, async () => { await this.service.refreshRegistry(); });
+    this.schedule('configuration', this.config.configPollMs, async () => {
+      await this.service.refreshRegistry();
+    });
     this.schedule('retention', 86_400_000, () => this.service.pruneHistory());
   }
 
@@ -64,10 +71,14 @@ export class PollScheduler {
     try {
       const acquired = await this.service.store.withJobLock(name, async () => task());
       metrics.recordPoll(name, acquired ? 'success' : 'skipped', elapsedSeconds());
-      if (!acquired) log('debug', 'Skipped poll because another instance owns the lock', { job: name });
+      if (!acquired)
+        log('debug', 'Skipped poll because another instance owns the lock', { job: name });
     } catch (error) {
       metrics.recordPoll(name, 'error', elapsedSeconds());
-      log('error', 'Polling job failed', { job: name, error: error instanceof Error ? error.message : String(error) });
+      log('error', 'Polling job failed', {
+        job: name,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 }

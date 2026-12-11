@@ -1,14 +1,14 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Label, Input, Button, Switch, Table, TableBody, TableHeader } from '@librechat/client';
-import type { FormEvent } from 'react';
 import type { TAdminConversationsQuery } from 'librechat-data-provider';
+import type { FormEvent } from 'react';
 import type { TranslationKeys } from '~/hooks';
 import { ConversationHeadRow, ConversationRow } from './Rows';
+import { useAdminConversations } from '~/data-provider';
 import { fromLocalInput, toDateInput } from './format';
 import { Loading, ErrorState, Empty } from './States';
 import { AdminCapability, Require } from './access';
-import { useAdminConversations } from '~/data-provider';
 import { useLocalize } from '~/hooks';
 
 type Filters = Omit<TAdminConversationsQuery, 'cursor'>;
@@ -75,7 +75,7 @@ function FieldError({ id, labelKey }: { id: string; labelKey?: TranslationKeys }
     return null;
   }
   return (
-    <p id={id} role="alert" className="text-xs text-text-destructive">
+    <p id={id} role="alert" className="text-text-destructive text-xs">
       {localize(labelKey)}
     </p>
   );
@@ -115,7 +115,7 @@ function Content() {
       <form
         onSubmit={apply}
         aria-label={localize('com_admin_filters_label')}
-        className="flex flex-wrap items-end gap-3 rounded-lg border border-border-light p-3"
+        className="border-border-light flex flex-wrap items-end gap-3 rounded-lg border p-3"
       >
         <div className="min-w-48 flex-1 space-y-1">
           <Label htmlFor="admin-convo-search">{localize('com_admin_filter_search')}</Label>

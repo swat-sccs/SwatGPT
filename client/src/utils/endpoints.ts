@@ -1,17 +1,23 @@
 import {
   Constants,
+  getModelLabel,
   EModelEndpoint,
   defaultEndpoints,
   modularEndpoints,
   LocalStorageKeys,
   getEndpointField,
   isAgentsEndpoint,
+  isRetiredEndpoint,
   isEphemeralAgentId,
-  isAssistantsEndpoint,
+  resolveSpecArtifacts,
+  resolveModelSpecEndpoint,
+  resolveSpecSkillsEnabled,
+  specOverridesUserToggle,
 } from 'librechat-data-provider';
 import type * as t from 'librechat-data-provider';
-import type { LocalizeFunction, IconsRecord } from '~/common';
+import type { LocalizeFunction } from '~/common';
 import { getTimestampedValue } from './timestamps';
+import { getAgentAvatarUrl } from './agents';
 
 /**
  * Clears model for non-ephemeral agent conversations.
@@ -49,6 +55,8 @@ export const getEntityName = ({
     return isAgent === true ? localize('com_ui_agent') : localize('com_ui_assistant');
   }
 };
+
+export { getModelLabel };
 
 export const getEndpointsFilter = (endpointsConfig: t.TEndpointsConfig) => {
   const filter: Record<string, boolean> = {};
@@ -137,10 +145,9 @@ interface InitiatedTemplateResult {
   newEndpointType: EModelEndpoint | undefined;
 }
 
-type StoredModelSelection = Pick<
-  t.TConversation,
-  'model' | 'spec' | 'agent_id' | 'assistant_id'
-> & { endpoint?: EModelEndpoint | string | null };
+type StoredModelSelection = Pick<t.TConversation, 'model' | 'spec' | 'agent_id'> & {
+  endpoint?: EModelEndpoint | string | null;
+};
 
 function hasSelectionValue(value?: string | null): boolean {
   return typeof value === 'string' && value.trim() !== '';
@@ -178,7 +185,6 @@ export function hasModelSelection(selection?: Partial<StoredModelSelection> | nu
   return (
     hasSelectionValue(selection.spec) ||
     hasSelectionValue(selection.agent_id) ||
-    hasSelectionValue(selection.assistant_id) ||
     hasSelectionValue(selection.model) ||
     hasSelectionValue(selection.endpoint)
   );
@@ -187,7 +193,7 @@ export function hasModelSelection(selection?: Partial<StoredModelSelection> | nu
 /**
  * Whether the selector offers any ephemeral endpoint → model options.
  * False when the endpoints menu is hidden (`modelSelect` disabled) or only
- * agents/assistants picks remain; an empty endpoints config means not loaded.
+ * Agent picks remain; an empty endpoints config means not loaded.
  */
 function hasEphemeralModelOptions({
   endpointsConfig,
@@ -203,10 +209,7 @@ function hasEphemeralModelOptions({
   }
   const included = new Set(addedEndpoints ?? []);
   const includesEphemeral =
-    included.size === 0 ||
-    [...included].some(
-      (endpoint) => !isAgentsEndpoint(endpoint) && !isAssistantsEndpoint(endpoint),
-    );
+    included.size === 0 || [...included].some((endpoint) => !isAgentsEndpoint(endpoint));
   if (!includesEphemeral) {
     return false;
   }
@@ -217,13 +220,12 @@ function hasEphemeralModelOptions({
     ([endpoint, config]) =>
       config != null &&
       !isAgentsEndpoint(endpoint) &&
-      !isAssistantsEndpoint(endpoint) &&
       (included.size === 0 || included.has(endpoint)),
   );
 }
 
 /**
- * Whether the stored setup names a concrete agent/assistant pick the selector
+ * Whether the stored setup names a concrete Agent pick the selector
  * still offers. Picker-only deployments (e.g. `addedEndpoints: [agents]`) have
  * no ephemeral endpoint → model options, yet an agent selected there is a real
  * choice the soft default must carry forward; ephemeral agent ids and picks
@@ -245,9 +247,7 @@ function hasSelectableEntitySelection({
     return false;
   }
   const isAgentPick = isStoredAgentPick(selection);
-  const isAssistantPick =
-    isAssistantsEndpoint(endpoint) && hasSelectionValue(selection.assistant_id);
-  if (!isAgentPick && !isAssistantPick) {
+  if (!isAgentPick) {
     return false;
   }
   const included = new Set(addedEndpoints ?? []);
@@ -260,6 +260,18 @@ function hasSelectableEntitySelection({
   return endpointsConfig[endpoint] != null;
 }
 
+/**
+ * Whether the switch {@link getConvoSwitchLogic} describes changes the conversation that is
+ * open, keeping its messages, instead of starting another one.
+ */
+export const switchesInPlace = ({
+  shouldSwitch,
+  isNewModular,
+  isCurrentModular,
+  isExistingConversation,
+}: Omit<InitiatedTemplateResult, 'template' | 'newEndpointType'>): boolean =>
+  isExistingConversation && isCurrentModular && isNewModular && shouldSwitch;
+
 /** Get the conditional logic for switching conversations */
 export function getConvoSwitchLogic(params: ConversationInitParams): InitiatedTemplateResult {
   const { conversation, newEndpoint, endpointsConfig, modularChat = false } = params;
@@ -270,6 +282,10 @@ export function getConvoSwitchLogic(params: ConversationInitParams): InitiatedTe
     endpoint: newEndpoint,
     conversationId: 'new',
   };
+
+  if (currentEndpoint !== newEndpoint) {
+    template.model = undefined;
+  }
 
   // Reset agent_id if switching to a non-agents endpoint but template has a non-ephemeral agent_id
   if (
@@ -283,11 +299,6 @@ export function getConvoSwitchLogic(params: ConversationInitParams): InitiatedTe
   // Clear model for non-ephemeral agents - agents use their configured model internally
   clearModelForNonEphemeralAgent(template);
 
-  const isAssistantSwitch =
-    isAssistantsEndpoint(newEndpoint) &&
-    isAssistantsEndpoint(currentEndpoint) &&
-    currentEndpoint === newEndpoint;
-
   const conversationId = conversation?.conversationId ?? '';
   const isExistingConversation = !!(conversationId && conversationId !== 'new');
 
@@ -299,14 +310,17 @@ export function getConvoSwitchLogic(params: ConversationInitParams): InitiatedTe
 
   const hasEndpoint = modularEndpoints.has(currentEndpoint ?? '');
   const hasCurrentEndpointType = modularEndpoints.has(currentEndpointType ?? '');
-  const isCurrentModular = hasEndpoint || hasCurrentEndpointType || isAssistantSwitch;
+  const isCurrentModular =
+    !isRetiredEndpoint(currentEndpoint) &&
+    !isRetiredEndpoint(conversation?.endpointType) &&
+    (hasEndpoint || hasCurrentEndpointType);
 
   const hasNewEndpoint = modularEndpoints.has(newEndpoint ?? '');
   const hasNewEndpointType = modularEndpoints.has(newEndpointType ?? '');
-  const isNewModular = hasNewEndpoint || hasNewEndpointType || isAssistantSwitch;
+  const isNewModular = hasNewEndpoint || hasNewEndpointType;
 
   const endpointsMatch = currentEndpoint === newEndpoint;
-  const shouldSwitch = endpointsMatch || modularChat || isAssistantSwitch;
+  const shouldSwitch = endpointsMatch || modularChat;
 
   return {
     template,
@@ -350,12 +364,20 @@ export function applyModelSpecEphemeralAgent({
     file_search: modelSpec.fileSearch ?? false,
     execute_code: modelSpec.executeCode ?? false,
     memory: modelSpec.memory ?? false,
-    artifacts: modelSpec.artifacts === true ? 'default' : modelSpec.artifacts || '',
+    skills: resolveSpecSkillsEnabled(undefined, modelSpec.skills),
+    artifacts: resolveSpecArtifacts(undefined, modelSpec.artifacts) ?? '',
   };
 
-  // For existing conversations, layer per-conversation localStorage overrides
-  // on top of spec defaults so user modifications persist across navigation.
-  // If localStorage is empty (e.g., cleared), spec values stand alone.
+  /** For existing conversations, layer per-conversation localStorage overrides on
+   *  top of spec defaults so user modifications persist across navigation. If
+   *  localStorage is empty (e.g. cleared), spec values stand alone.
+   *
+   *  Capabilities a hidden-badge spec configures are pinned: with no badge to
+   *  inspect or restore one, a value stored under an earlier configuration
+   *  would silently disable a tool the user cannot see. The pinning is per
+   *  capability, matching the server — a hidden spec silent on a capability
+   *  holds nothing over it, and erasing that stored value here is the one
+   *  divergence the server could not repair. */
   if (key !== Constants.NEW_CONVO) {
     const toolStorageMap: Array<[keyof t.TEphemeralAgent, string]> = [
       ['execute_code', LocalStorageKeys.LAST_CODE_TOGGLE_],
@@ -363,20 +385,34 @@ export function applyModelSpecEphemeralAgent({
       ['file_search', LocalStorageKeys.LAST_FILE_SEARCH_TOGGLE_],
       ['artifacts', LocalStorageKeys.LAST_ARTIFACTS_TOGGLE_],
       ['memory', LocalStorageKeys.LAST_MEMORY_TOGGLE_],
+      ['skills', LocalStorageKeys.LAST_SKILLS_TOGGLE_],
     ];
 
     for (const [toolKey, storagePrefix] of toolStorageMap) {
+      if (specOverridesUserToggle(modelSpec, toolKey)) {
+        continue;
+      }
       const raw = getTimestampedValue(`${storagePrefix}${key}`);
-      if (raw !== null) {
-        try {
-          agent[toolKey] = JSON.parse(raw) as never;
-        } catch {
-          // ignore parse errors
-        }
+      if (raw === null) {
+        continue;
+      }
+      try {
+        const stored = JSON.parse(raw);
+        /** Skills route back through the spec rule so a stored `true` cannot
+         *  lift a spec's `skills: false`, which every server writer enforces. */
+        agent[toolKey] = (
+          toolKey === 'skills'
+            ? resolveSpecSkillsEnabled(stored as boolean | undefined, modelSpec.skills)
+            : stored
+        ) as never;
+      } catch {
+        // ignore parse errors
       }
     }
 
-    const mcpRaw = localStorage.getItem(`${LocalStorageKeys.LAST_MCP_}${key}`);
+    const mcpRaw = specOverridesUserToggle(modelSpec, 'mcp')
+      ? null
+      : localStorage.getItem(`${LocalStorageKeys.LAST_MCP_}${key}`);
     if (mcpRaw !== null) {
       try {
         const parsed = JSON.parse(mcpRaw);
@@ -401,7 +437,7 @@ export function applyModelSpecEphemeralAgent({
  * selection to carry forward, and an empty setup is a fresh start (clearing chats
  * wipes the selection, so a new chat then falls to the soft default). The soft default
  * also wins whenever the selector offers no ephemeral endpoint → model options — unless
- * the setup names a concrete agent/assistant the selector still offers, the one real
+ * the setup names a concrete agent the selector still offers, the one real
  * selection picker-only deployments provide — so lingering endpoint/model residue never
  * strands a new chat on an unselectable endpoint. The legacy first-spec fallback applies
  * only when specs are prioritized (or the model menu is hidden) and no soft default is
@@ -513,9 +549,76 @@ export function getModelSpecPreset(modelSpec?: t.TModelSpec) {
   }
   return {
     ...modelSpec.preset,
+    /**
+     * Specs are materialized at config load, but a preset flowing into
+     * `TPreset` contexts must carry an endpoint decision either way — resolve
+     * here so startup and URL flows never receive an endpoint-less preset.
+     */
+    endpoint: resolveModelSpecEndpoint(modelSpec) ?? null,
     spec: modelSpec.name,
     iconURL: getModelSpecIconURL(modelSpec),
   };
+}
+
+/**
+ * The model spec a saved preset keeps when it is applied: the spec it was saved from,
+ * while that spec is still offered and still serves the preset's endpoint and model
+ * (or agent). Otherwise `null`, so a stale or repointed name never reaches the
+ * selector or the server. Hidden specs are absent from the client list and clear as well.
+ */
+export function resolvePresetSpec(
+  preset: Pick<t.TPreset, 'spec' | 'endpoint' | 'model' | 'agent_id'>,
+  modelSpecs?: t.TModelSpec[],
+): string | null {
+  if (!preset.spec) {
+    return null;
+  }
+  const modelSpec = modelSpecs?.find((spec) => spec.name === preset.spec);
+  const endpoint = resolveModelSpecEndpoint(modelSpec);
+  if (!modelSpec || !endpoint || endpoint !== preset.endpoint || isRetiredEndpoint(endpoint)) {
+    return null;
+  }
+  const target = isAgentsEndpoint(endpoint) ? 'agent_id' : 'model';
+  return (modelSpec.preset[target] || null) === (preset[target] || null) ? modelSpec.name : null;
+}
+
+/**
+ * The preset a user pinned as default, ready to start a new chat from, or `undefined` when
+ * the configured specs decide instead. Only a saved preset counts: the default spec that
+ * `useAppStartup` keeps in the same atom has no `presetId`. While specs are enforced,
+ * prioritized or the model menu is hidden, the pin must carry a spec that is still offered,
+ * so a new chat still always starts on a spec.
+ *
+ * When `agentsMap` is supplied (from a settled agent lookup or complete VIEW catalog), a
+ * saved-agent pin missing from it is confirmed unavailable and rejected. Passing `undefined`
+ * preserves the distinction between an unavailable agent and an unloaded catalog.
+ */
+export function getPinnedNewChatPreset(
+  pinned: t.TPreset | null | undefined,
+  startupConfig?: t.TStartupConfig,
+  agentsMap?: t.TAgentsMap,
+): t.TPreset | undefined {
+  if (
+    !pinned?.presetId ||
+    isRetiredEndpoint(pinned.endpoint) ||
+    isRetiredEndpoint(pinned.endpointType)
+  ) {
+    return;
+  }
+  if (agentsMap != null && isStoredAgentPick(pinned) && agentsMap[pinned.agent_id] == null) {
+    return;
+  }
+  const modelSpecs = startupConfig?.modelSpecs;
+  const spec = resolvePresetSpec(pinned, modelSpecs?.list);
+  const requiresSpec =
+    (modelSpecs?.list?.length ?? 0) > 0 &&
+    (modelSpecs?.enforce === true ||
+      modelSpecs?.prioritize === true ||
+      (startupConfig?.interface?.modelSelect ?? true) !== true);
+  if (requiresSpec && spec == null) {
+    return;
+  }
+  return { ...pinned, spec };
 }
 
 /** Fields set by a model spec that should be cleared when switching to a non-spec conversation. */
@@ -529,86 +632,139 @@ export const specDisplayFieldReset = {
 /**
  * Merges a spec preset base with URL query settings, clearing spec display fields
  * when the query doesn't explicitly set a spec. Prevents spec contamination on
- * agent/assistant share links.
+ * agent share links.
  */
 export function mergeQuerySettingsWithSpec(
   specPreset: t.TPreset | undefined,
   querySettings: t.TPreset,
 ): t.TPreset {
+  const changesEndpoint =
+    querySettings.endpoint != null && querySettings.endpoint !== specPreset?.endpoint;
   return {
     ...specPreset,
+    ...(changesEndpoint
+      ? {
+          model: undefined,
+          agent_id: undefined,
+          endpointType: undefined,
+          codeEnvironmentMode: undefined,
+          codeWorkspaces: undefined,
+        }
+      : {}),
     ...querySettings,
     ...(specPreset != null && querySettings.spec == null ? specDisplayFieldReset : {}),
   };
 }
 
-/** Gets the model spec iconURL by explicit icon, preset icon, then preset endpoint. */
-export function getModelSpecIconURL(modelSpec: t.TModelSpec) {
-  return modelSpec.iconURL ?? modelSpec.preset?.iconURL ?? modelSpec.preset?.endpoint ?? '';
-}
-
-/** Gets the default frontend-facing endpoint, dependent on iconURL definition.
- *
- * If the iconURL is defined in the endpoint config, use it, otherwise use the endpoint
+/**
+ * Config authored through a form stores an untouched icon field as an empty
+ * string rather than omitting it, so `??` would stop on it and suppress every
+ * later candidate. `applyModelSpecPreset` already treats an empty `iconURL` as
+ * unset; `showIconInMenu` is the explicit way to render no icon.
  */
-export function getIconEndpoint({
-  endpointsConfig,
-  iconURL,
-  endpoint,
-}: {
-  endpointsConfig?: t.TEndpointsConfig;
-  iconURL?: string | null;
-  endpoint?: string | null;
-}) {
-  return (endpointsConfig?.[iconURL ?? ''] ? (iconURL ?? endpoint) : endpoint) ?? '';
+function firstPresentIcon(...candidates: Array<string | null | undefined>): string {
+  for (const candidate of candidates) {
+    if (candidate != null && candidate !== '') {
+      return candidate;
+    }
+  }
+
+  return '';
 }
 
-/** Gets the key to use for the default endpoint iconURL, as defined by the custom config */
-export function getIconKey({
-  endpoint,
-  endpointType: _eType,
-  endpointsConfig,
-  endpointIconURL: iconURL,
-}: {
-  endpoint?: string | null;
-  endpointsConfig?: t.TEndpointsConfig | null;
-  endpointType?: string | null;
-  endpointIconURL?: string;
-}): keyof IconsRecord {
-  const endpointType = _eType ?? getEndpointField(endpointsConfig, endpoint, 'type') ?? '';
-  const endpointIconURL = iconURL ?? getEndpointField(endpointsConfig, endpoint, 'iconURL') ?? '';
-  if (endpointIconURL && EModelEndpoint[endpointIconURL] != null) {
-    return endpointIconURL;
-  }
-  return endpointType ? 'unknown' : (endpoint ?? 'unknown');
+/** Gets the model spec iconURL by explicit icon, preset icon, agent avatar, then preset endpoint. */
+export function getModelSpecIconURL(modelSpec: t.TModelSpec, agentAvatarURL?: string) {
+  return firstPresentIcon(
+    modelSpec.iconURL,
+    modelSpec.preset?.iconURL,
+    agentAvatarURL,
+    modelSpec.preset?.endpoint,
+  );
 }
+
+/**
+ * Resolves the avatar of the agent a spec targets. Returns a primitive so callers
+ * can hand it to memoized icon components without widening their comparison to
+ * the identity of the whole agents map.
+ */
+export function getSpecAgentAvatarURL(
+  modelSpec: t.TModelSpec,
+  agentsMap?: t.TAgentsMap,
+): string | undefined {
+  const preset = modelSpec.preset;
+  /**
+   * `tModelSpecPresetSchema` permits `agent_id` alongside any endpoint, so a
+   * leftover id on a non-agent spec would otherwise surface an unrelated
+   * agent's identity ahead of that spec's own endpoint icon.
+   */
+  if (!isAgentsEndpoint(preset?.endpoint)) {
+    return undefined;
+  }
+
+  const agentId = preset?.agent_id;
+  if (agentId == null) {
+    return undefined;
+  }
+
+  /** Agents persist `avatar` as either a URL string or an object. */
+  return getAgentAvatarUrl(agentsMap?.[agentId]) ?? undefined;
+}
+
+/**
+ * `label` is required by `tModelSpecSchema`, yet specs can still reach the
+ * client without one when an external writer persists an incomplete config.
+ * Normalizing on ingest keeps every consumer — row rendering, search
+ * filtering, and the spec/endpoint discriminator — working from a complete
+ * spec, rather than each guarding separately and one inevitably being missed.
+ *
+ * Returns the original array, and the original spec objects, when nothing
+ * needs filling in, so memoized consumers see no new identities.
+ */
+export function normalizeModelSpecs(specs: t.TModelSpec[]): t.TModelSpec[] {
+  let normalized: t.TModelSpec[] | null = null;
+  for (let i = 0; i < specs.length; i++) {
+    const spec = specs[i];
+    if (spec.label) {
+      normalized?.push(spec);
+      continue;
+    }
+    /** Lazy copy: allocated only when the first incomplete spec is found. */
+    normalized ??= specs.slice(0, i);
+    normalized.push({ ...spec, label: spec.name });
+  }
+  return normalized ?? specs;
+}
+
+/**
+ * Applies `normalizeModelSpecs` to a fetched startup config, so normalization
+ * happens once at the query boundary and every consumer of
+ * `startupConfig.modelSpecs.list` — the selector, mentions, favorites,
+ * provider-key reachability — reads complete specs. Identity-preserving when
+ * nothing needs filling in.
+ */
+export function normalizeStartupConfigModelSpecs(config: t.TStartupConfig): t.TStartupConfig {
+  const modelSpecs = config?.modelSpecs;
+  if (!modelSpecs?.list?.length) {
+    return config;
+  }
+  const normalized = normalizeModelSpecs(modelSpecs.list);
+  if (normalized === modelSpecs.list) {
+    return config;
+  }
+  return { ...config, modelSpecs: { ...modelSpecs, list: normalized } };
+}
+
+export { getIconEndpoint } from '@librechat/chat';
 
 export const getEntity = ({
   endpoint,
-  assistant_id,
   agent_id,
   agentsMap,
-  assistantMap,
 }: {
-  endpoint: EModelEndpoint | string | null | undefined;
-  assistant_id: string | undefined;
-  agent_id: string | undefined;
+  endpoint: string | null | undefined;
+  agent_id: string | null | undefined;
   agentsMap: t.TAgentsMap | undefined;
-  assistantMap: t.TAssistantsMap | undefined;
-}): {
-  entity: t.Agent | t.Assistant | undefined | null;
-  isAgent: boolean;
-  isAssistant: boolean;
-} => {
+}) => {
   const isAgent = isAgentsEndpoint(endpoint);
-  const isAssistant = isAssistantsEndpoint(endpoint);
-
-  if (isAgent) {
-    const agent = agentsMap?.[agent_id ?? ''];
-    return { entity: agent, isAgent, isAssistant };
-  } else if (isAssistant) {
-    const assistant = assistantMap?.[endpoint ?? '']?.[assistant_id ?? ''];
-    return { entity: assistant, isAgent, isAssistant };
-  }
-  return { entity: null, isAgent, isAssistant };
+  return { entity: isAgent ? agentsMap?.[agent_id ?? ''] : undefined, isAgent };
 };

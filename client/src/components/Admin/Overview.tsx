@@ -6,9 +6,9 @@ import {
   useAdminUsageTimeseries,
 } from '~/data-provider';
 import { Loading, ErrorState, Empty } from './States';
-import { formatInt, formatMs } from './format';
-import { RangePicker, useRange } from './Range';
 import { AdminCapability, Require } from './access';
+import { RangePicker, useRange } from './Range';
+import { formatInt, formatMs } from './format';
 import { useLocalize } from '~/hooks';
 import { Tiles } from './Tile';
 import Chart from './Chart';
@@ -35,7 +35,7 @@ function Models({ models }: { models: TAdminUsageModel[] }) {
       <TableBody>
         {models.map((row) => (
           <TableRow key={row.model}>
-            <TableCell className="font-medium text-text-primary">{row.model}</TableCell>
+            <TableCell className="text-text-primary font-medium">{row.model}</TableCell>
             <TableCell className="text-right tabular-nums">{formatInt(row.requests)}</TableCell>
             <TableCell className="text-right tabular-nums">{formatInt(row.promptTokens)}</TableCell>
             <TableCell className="text-right tabular-nums">
@@ -82,7 +82,7 @@ function Content() {
       </section>
 
       <section aria-labelledby="admin-models" aria-busy={models.isFetching}>
-        <h3 id="admin-models" className="mb-2 text-sm font-medium text-text-secondary">
+        <h3 id="admin-models" className="text-text-secondary mb-2 text-sm font-medium">
           {localize('com_admin_section_models')}
         </h3>
         {models.isLoading && <Loading />}

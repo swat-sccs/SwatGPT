@@ -7,7 +7,9 @@ import { runHealthcheck, terminateServer } from '../src/healthcheck.js';
 const temporaryDirectories: string[] = [];
 
 afterEach(async () => {
-  await Promise.all(temporaryDirectories.splice(0).map((path) => rm(path, { force: true, recursive: true })));
+  await Promise.all(
+    temporaryDirectories.splice(0).map((path) => rm(path, { force: true, recursive: true })),
+  );
 });
 
 describe('container health watchdog', () => {
@@ -32,7 +34,13 @@ describe('container health watchdog', () => {
   it('clears the consecutive failure counter after a successful probe', async () => {
     const failureFile = await temporaryFailureFile();
     const failing = vi.fn<typeof fetch>().mockRejectedValue(new Error('timeout'));
-    const options = { failureFile, failureThreshold: 3, fetchImpl: failing, killProcess: vi.fn(), log: vi.fn() };
+    const options = {
+      failureFile,
+      failureThreshold: 3,
+      fetchImpl: failing,
+      killProcess: vi.fn(),
+      log: vi.fn(),
+    };
 
     await runHealthcheck(options);
     await runHealthcheck({
@@ -55,7 +63,11 @@ describe('watchdog kill target', () => {
     await writeFile(pidFile, '4242\n', 'utf8');
     const kill = vi.fn();
     const options = {
-      failureFile: `${pidFile}.failures`, pidFile, failureThreshold: 1, kill, log: vi.fn(),
+      failureFile: `${pidFile}.failures`,
+      pidFile,
+      failureThreshold: 1,
+      kill,
+      log: vi.fn(),
       fetchImpl: vi.fn<typeof fetch>().mockRejectedValue(new Error('connection refused')),
     };
 

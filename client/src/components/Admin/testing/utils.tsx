@@ -45,7 +45,11 @@ export function renderAdmin(
     route = '/',
     path = '*',
     showToast = jest.fn(),
-  }: { route?: string; path?: string; showToast?: (toast: TShowToast) => void } = {},
+  }: {
+    route?: string;
+    path?: string;
+    showToast?: (toast: TShowToast) => (() => void) | undefined;
+  } = {},
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },

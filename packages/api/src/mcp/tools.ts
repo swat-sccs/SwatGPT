@@ -1,19 +1,86 @@
 import { logger } from '@librechat/data-schemas';
-import { Constants, buildServerNameAliases, normalizeServerName } from 'librechat-data-provider';
+import { ToolMessage } from '@librechat/agents/langchain/messages';
+import { DynamicStructuredTool } from '@librechat/agents/langchain/tools';
+import { patchConfig, pickRunnableConfigKeys } from '@langchain/core/runnables';
+import { AsyncLocalStorageProviderSingleton } from '@langchain/core/singletons';
+import {
+  Constants,
+  buildServerNameAliases,
+  normalizeServerName,
+  stripServerNamePrefixes,
+} from 'librechat-data-provider';
+import type { JsonSchemaType, SubagentExecutionContext } from '@librechat/agents';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
-import type { JsonSchemaType } from '@librechat/agents';
+import type { ToolFilter } from 'librechat-data-provider';
 import type { LCAvailableTools, LCFunctionTool, ParsedServerConfig } from './types';
-import { canUseAppConnection, requiresEphemeralUserConnection } from './utils';
-import { getMCPAppToolsPublicationGeneration } from './toolsChanged';
+import type { MCPClientCapabilityProfile } from './capabilities';
+import { canUseAppConnection, isToolAllowed, requiresEphemeralUserConnection } from './utils';
+import { assertToolApprovalExecution, withToolApprovalTransport } from '~/tools/approval';
 import { normalizeJsonSchema, resolveJsonSchemaRefs } from './zod';
+import { STANDARD_MCP_CAPABILITY_PROFILE } from './capabilities';
+import { getMCPToolCatalogGeneration } from './toolsChanged';
+import { isMCPToolResultError } from './status';
+import { isToolHiddenFromModel } from './apps';
 
-export type MCPToolInput = Pick<Tool, 'name' | 'description'> & Partial<Pick<Tool, 'inputSchema'>>;
+type DynamicStructuredToolFields = ConstructorParameters<typeof DynamicStructuredTool>[0];
+type DynamicStructuredToolFunction = DynamicStructuredToolFields['func'];
+
+export function createMCPStructuredTool(
+  func: (
+    input: Parameters<DynamicStructuredToolFunction>[0],
+    config?: Parameters<DynamicStructuredToolFunction>[2],
+  ) => ReturnType<DynamicStructuredToolFunction>,
+  fields: Omit<DynamicStructuredToolFields, 'func'>,
+): DynamicStructuredTool<unknown> {
+  const tool = new DynamicStructuredTool({
+    ...fields,
+    description: fields.description || `${fields.name} tool`,
+    func: async (input, runManager, config) => {
+      const invocation = config as typeof config & {
+        toolCall?: { id?: string };
+        configurable?: { __librechatBackgroundToolInvocation?: boolean };
+        metadata?: {
+          executingAgentId?: string;
+          activeAgentId?: string;
+          agentId?: string;
+          executionContext?: SubagentExecutionContext;
+        };
+      };
+      const approvalInvocation = await assertToolApprovalExecution(tool, invocation);
+      const childConfig = patchConfig(config, { callbacks: runManager?.getChild() });
+      const result = await AsyncLocalStorageProviderSingleton.runWithConfig(
+        pickRunnableConfigKeys(childConfig),
+        () =>
+          withToolApprovalTransport(invocation, () => func(input, childConfig), approvalInvocation),
+      );
+      if (Array.isArray(result) && result.length === 2 && isMCPToolResultError(result)) {
+        return [
+          new ToolMessage({
+            content: result[0],
+            artifact: result[1],
+            status: 'error',
+            tool_call_id: invocation?.toolCall?.id ?? '',
+            name: fields.name,
+          }),
+          result[1],
+        ];
+      }
+      return result;
+    },
+  });
+  return tool;
+}
+
+/** `_meta` carries the MCP Apps `ui.visibility` used to hide app-only tools from the model. */
+export type MCPToolInput = Pick<Tool, 'name' | 'description'> &
+  Partial<Pick<Tool, 'inputSchema' | '_meta'>>;
 
 export interface MCPToolCacheDeps {
   getCachedTools: (options?: {
     userId?: string;
     serverName?: string;
     configGeneration?: string;
+    allowLegacyMigration?: boolean;
   }) => Promise<LCAvailableTools | null>;
   updateCachedGlobalTools?: (
     update: (tools: LCAvailableTools) => LCAvailableTools,
@@ -44,10 +111,6 @@ export interface MCPToolCacheDeps {
   getServerConfig: (serverName: string, userId?: string) => Promise<ParsedServerConfig | undefined>;
   getAllServerConfigs?: () => Promise<Record<string, ParsedServerConfig>>;
   isAppServerConfig?: (serverName: string, effectiveConfig: ParsedServerConfig) => Promise<boolean>;
-  getNextAppToolsPublicationRevision?: (
-    serverName: string,
-    configGeneration: string,
-  ) => Promise<string>;
 }
 
 export interface MCPToolCacheService {
@@ -58,6 +121,7 @@ export interface MCPToolCacheService {
     serverConfig?: ParsedServerConfig;
     publicationGeneration?: string;
     publicationRevision?: string;
+    capabilityProfile?: MCPClientCapabilityProfile;
   }) => Promise<LCAvailableTools | null>;
   syncStaticTools: (staticTools: LCAvailableTools) => Promise<void>;
   mergeAppTools: (appTools: LCAvailableTools, staticTools: LCAvailableTools) => Promise<void>;
@@ -67,11 +131,6 @@ export interface MCPToolCacheService {
     publicationGeneration?: string;
     publicationRevision?: string;
   }) => Promise<boolean>;
-  reserveAppToolsPublicationRevision: (params: {
-    serverName: string;
-    serverConfig?: ParsedServerConfig;
-    userId?: string;
-  }) => Promise<string | undefined>;
   cacheMCPServerTools: (params: {
     userId: string;
     serverName: string;
@@ -79,12 +138,53 @@ export interface MCPToolCacheService {
     serverConfig?: ParsedServerConfig;
     publicationGeneration?: string;
     publicationRevision?: string;
+    capabilityProfile?: MCPClientCapabilityProfile;
   }) => Promise<void>;
   getMCPServerTools: (
     userId: string,
     serverName: string,
     serverConfig?: ParsedServerConfig,
+    capabilityProfile?: MCPClientCapabilityProfile,
   ) => Promise<LCAvailableTools | null>;
+}
+
+/** Converts an MCP tools/list response into LibreChat's server-qualified catalog format. */
+export function formatMCPServerTools(
+  serverName: string,
+  tools: MCPToolInput[],
+  toolFilter?: ToolFilter,
+): LCAvailableTools {
+  const serverTools: LCAvailableTools = {};
+  const allowedTools = toolFilter
+    ? tools.filter((tool) => isToolAllowed(tool.name, toolFilter))
+    : tools;
+  const keyServerName = normalizeServerName(serverName);
+  const keyToolNames = stripServerNamePrefixes(
+    allowedTools.map((tool) => tool.name),
+    keyServerName,
+  );
+  for (const tool of allowedTools) {
+    if (isToolHiddenFromModel(tool)) {
+      continue;
+    }
+    const keyToolName = keyToolNames.get(tool.name) ?? tool.name;
+    const name = `${keyToolName}${Constants.mcp_delimiter}${keyServerName}`;
+    const entry: LCFunctionTool = {
+      type: 'function',
+      ['function']: {
+        name,
+        description: tool.description ?? '',
+        parameters: tool.inputSchema
+          ? (normalizeJsonSchema(resolveJsonSchemaRefs(tool.inputSchema)) as JsonSchemaType)
+          : ({ type: 'object', properties: {} } as JsonSchemaType),
+      },
+    };
+    if (keyToolName !== tool.name) {
+      entry.serverToolName = tool.name;
+    }
+    serverTools[name] = entry;
+  }
+  return serverTools;
 }
 
 interface AppServerBoundary {
@@ -103,7 +203,6 @@ export function createMCPToolCacheService(deps: MCPToolCacheDeps): MCPToolCacheS
     getServerConfig,
     getAllServerConfigs,
     isAppServerConfig,
-    getNextAppToolsPublicationRevision,
   } = deps;
 
   async function writeCachedTools(
@@ -132,11 +231,8 @@ export function createMCPToolCacheService(deps: MCPToolCacheDeps): MCPToolCacheS
     try {
       const appConfigs = await getAllServerConfigs();
       return appConfigs[serverName] != null;
-    } catch (error) {
-      logger.debug(
-        `[MCP Cache] Could not verify app ownership for ${serverName}; using user scope:`,
-        error,
-      );
+    } catch {
+      logger.debug('[MCP Cache] Could not verify app ownership; using user scope');
       return false;
     }
   }
@@ -226,56 +322,35 @@ export function createMCPToolCacheService(deps: MCPToolCacheDeps): MCPToolCacheS
     serverConfig?: ParsedServerConfig;
     publicationGeneration?: string;
     publicationRevision?: string;
+    capabilityProfile?: MCPClientCapabilityProfile;
   }): Promise<LCAvailableTools | null> {
     const { userId, serverName, tools, serverConfig, publicationGeneration, publicationRevision } =
       params;
+    const capabilityProfile = params.capabilityProfile ?? STANDARD_MCP_CAPABILITY_PROFILE;
     try {
-      const serverTools: LCAvailableTools = {};
-      const mcpDelimiter = Constants.mcp_delimiter;
-
       if (tools == null) {
-        logger.debug(`[MCP Cache] No tools to update for server ${serverName} (user: ${userId})`);
-        return serverTools;
+        logger.debug('[MCP Cache] No tools to update');
+        return {};
       }
-
-      /** Cache keys are MODEL-FACING: they become builder tool ids, agent.tools
-       *  entries, tool_options keys, and definition names, and must equal the
-       *  runtime instance name (`createToolInstance` in MCP.js), which embeds
-       *  `normalizeServerName(serverName)`. The cache STORE itself stays keyed
-       *  by the raw config name. */
-      const keyServerName = normalizeServerName(serverName);
-      for (const tool of tools) {
-        const name = `${tool.name}${mcpDelimiter}${keyServerName}`;
-        const entry: LCFunctionTool = {
-          type: 'function',
-          ['function']: {
-            name,
-            description: tool.description ?? '',
-            parameters: tool.inputSchema
-              ? (normalizeJsonSchema(resolveJsonSchemaRefs(tool.inputSchema)) as JsonSchemaType)
-              : ({ type: 'object', properties: {} } as JsonSchemaType),
-          },
-        };
-        serverTools[name] = entry;
-      }
-
       const resolvedConfig = await resolveCacheConfig(userId, serverName, serverConfig);
+      /** Cache keys are model-facing and must match runtime tool instance names. */
+      const serverTools = formatMCPServerTools(serverName, tools, resolvedConfig?.toolFilter);
       const configGeneration = resolvedConfig
-        ? getMCPAppToolsPublicationGeneration(resolvedConfig)
+        ? getMCPToolCatalogGeneration(resolvedConfig, capabilityProfile)
         : undefined;
       if (resolvedConfig && requiresEphemeralUserConnection(resolvedConfig)) {
-        logger.debug(
-          `[MCP Cache] Built ${tools.length} tools for request-scoped server ${serverName} (user: ${userId}) without caching`,
-        );
+        logger.debug(`[MCP Cache] Built ${tools.length} request-scoped tool(s) without caching`);
         return serverTools;
       }
 
-      if (userId && !(await isAppSharedConfig(serverName, resolvedConfig))) {
+      if (
+        userId &&
+        (capabilityProfile !== STANDARD_MCP_CAPABILITY_PROFILE ||
+          !(await isAppSharedConfig(serverName, resolvedConfig)))
+      ) {
         if (setCachedToolsIfCurrent) {
           if (!publicationGeneration || !configGeneration) {
-            logger.debug(
-              `[MCP Cache] Skipped unfenced or unaddressed tool publication for ${serverName} (user: ${userId})`,
-            );
+            logger.debug('[MCP Cache] Skipped unfenced or unaddressed tool publication');
             return null;
           }
           const current = await setCachedToolsIfCurrent(serverTools, {
@@ -285,9 +360,7 @@ export function createMCPToolCacheService(deps: MCPToolCacheDeps): MCPToolCacheS
             publicationGeneration,
           });
           if (!current) {
-            logger.debug(
-              `[MCP Cache] Ignored stale tool publication for ${serverName} (user: ${userId})`,
-            );
+            logger.debug('[MCP Cache] Ignored stale tool publication');
             return null;
           }
         } else {
@@ -298,6 +371,17 @@ export function createMCPToolCacheService(deps: MCPToolCacheDeps): MCPToolCacheS
           userId == null
             ? (publicationGeneration ?? configGeneration)
             : (configGeneration ?? publicationGeneration);
+        /** Only the shared catalog write needs ordering. These tools were just read from the
+         * server, so the caller should still serve them; discarding a correct tool list because
+         * its write could not be ordered is what makes a cache failure look to the user like a
+         * server with no tools at all (#14857). A superseded write is different — another
+         * replica holds something newer — and still discards below. */
+        if (!publicationRevision) {
+          logger.warn(
+            `[MCP Cache] Serving ${tools.length} unpublished tools for ${serverName}: this snapshot reserved no revision, so every request re-fetches them`,
+          );
+          return serverTools;
+        }
         const replaced = await replaceAppServerTools({
           serverName,
           serverTools,
@@ -308,15 +392,10 @@ export function createMCPToolCacheService(deps: MCPToolCacheDeps): MCPToolCacheS
           return null;
         }
       }
-      logger.debug(
-        `[MCP Cache] Updated ${tools.length} tools for server ${serverName}${userId ? ` (user: ${userId})` : ' (app-level)'}`,
-      );
+      logger.debug(`[MCP Cache] Updated ${tools.length} server tool(s)`);
       return serverTools;
     } catch (error) {
-      logger.error(
-        `[MCP Cache] Failed to update tools for ${serverName} (user: ${userId}):`,
-        error,
-      );
+      logger.error('[MCP Cache] Failed to update server tools');
       throw error;
     }
   }
@@ -339,7 +418,10 @@ export function createMCPToolCacheService(deps: MCPToolCacheDeps): MCPToolCacheS
           .filter(([, config]) => config.toolFunctions != null)
           .map(async ([serverName, config]) => {
             const serverTools = getAppServerSlice(appTools, serverName, boundaries);
-            const configGeneration = getMCPAppToolsPublicationGeneration(config);
+            const configGeneration = getMCPToolCatalogGeneration(
+              config,
+              STANDARD_MCP_CAPABILITY_PROFILE,
+            );
             await setCachedAppServerTools(serverName, configGeneration, serverTools);
           }),
       );
@@ -376,17 +458,26 @@ export function createMCPToolCacheService(deps: MCPToolCacheDeps): MCPToolCacheS
       let configGeneration = publicationGeneration;
       if (!configGeneration) {
         const config = await resolveCacheConfig(undefined, serverName);
-        configGeneration = config ? getMCPAppToolsPublicationGeneration(config) : undefined;
+        configGeneration = config
+          ? getMCPToolCatalogGeneration(config, STANDARD_MCP_CAPABILITY_PROFILE)
+          : undefined;
       }
+      /** Discarding a publication is warned, not debugged: #14857 was invisible for a release
+       * because the only trace of a dropped app catalog was a debug line no deployment runs.
+       * A drop here means this server's tools are missing for every agent that needs them. */
       if (!configGeneration) {
-        logger.debug(`[MCP Cache] Skipped unaddressed app-level publication for ${serverName}`);
+        logger.warn(
+          `[MCP Cache] Skipped unaddressed app-level publication for ${serverName}; its tools stay unavailable to agents`,
+        );
         return false;
       }
-      const orderedRevision =
-        publicationRevision ?? (await recoveryRevision(serverName, configGeneration));
-      if (!orderedRevision) {
+      /** Ordering is reserved before the `tools/list` that produced these tools and travels with
+       * the snapshot, so a publisher that lost it fetched at an unknown time and cannot be
+       * ordered against concurrent replicas. Allocating one here instead would let a slow fetch
+       * of an old catalog outrank a newer one that reserved after it started. */
+      if (!publicationRevision) {
         logger.warn(
-          `[MCP Cache] Skipped unordered app-level publication for ${serverName}; reserve a revision before fetching tools to refresh a populated cache`,
+          `[MCP Cache] Skipped unordered app-level publication for ${serverName}: its snapshot carried no reserved revision, so its tools stay unavailable to agents`,
         );
         return false;
       }
@@ -394,11 +485,12 @@ export function createMCPToolCacheService(deps: MCPToolCacheDeps): MCPToolCacheS
         serverName,
         configGeneration,
         serverTools,
-        orderedRevision,
+        publicationRevision,
       );
+      /** Expected whenever replicas publish concurrently: the winner already holds newer tools. */
       if (replaced === false) {
         logger.debug(
-          `[MCP Cache] Ignored superseded app-level tools for ${serverName} at revision ${orderedRevision}`,
+          `[MCP Cache] Ignored superseded app-level tools for ${serverName} at revision ${publicationRevision}`,
         );
         return false;
       }
@@ -412,51 +504,6 @@ export function createMCPToolCacheService(deps: MCPToolCacheDeps): MCPToolCacheS
     }
   }
 
-  /** The only place an app-level publication revision is minted. */
-  async function mintRevision(
-    serverName: string,
-    configGeneration: string,
-  ): Promise<string | undefined> {
-    return getNextAppToolsPublicationRevision?.(serverName, configGeneration);
-  }
-
-  /**
-   * Reserves the next app-level revision BEFORE a caller fetches tools/list, so revision order
-   * follows fetch order: a list_changed publication that lands mid-fetch reserves a higher
-   * revision and the slower snapshot is rejected as superseded. Returns undefined for servers
-   * that are not app-shared.
-   */
-  async function reserveAppToolsPublicationRevision(params: {
-    serverName: string;
-    serverConfig?: ParsedServerConfig;
-    userId?: string;
-  }): Promise<string | undefined> {
-    const { serverName, serverConfig, userId } = params;
-    const resolvedConfig = await resolveCacheConfig(userId, serverName, serverConfig);
-    if (!resolvedConfig || requiresEphemeralUserConnection(resolvedConfig)) {
-      return undefined;
-    }
-    if (!(await isAppSharedConfig(serverName, resolvedConfig))) {
-      return undefined;
-    }
-    return mintRevision(serverName, getMCPAppToolsPublicationGeneration(resolvedConfig));
-  }
-
-  /**
-   * An unordered publication (no revision reserved before its fetch) may only repopulate an
-   * empty slot, e.g. after the app-level TTL lapsed. Over a populated slot it could overwrite
-   * a newer list_changed snapshot, so it is refused.
-   */
-  async function recoveryRevision(
-    serverName: string,
-    configGeneration: string,
-  ): Promise<string | undefined> {
-    if ((await getCachedAppServerTools(serverName, configGeneration)) != null) {
-      return undefined;
-    }
-    return mintRevision(serverName, configGeneration);
-  }
-
   async function cacheMCPServerTools(params: {
     userId: string;
     serverName: string;
@@ -464,6 +511,7 @@ export function createMCPToolCacheService(deps: MCPToolCacheDeps): MCPToolCacheS
     serverConfig?: ParsedServerConfig;
     publicationGeneration?: string;
     publicationRevision?: string;
+    capabilityProfile?: MCPClientCapabilityProfile;
   }): Promise<void> {
     const {
       userId,
@@ -472,20 +520,22 @@ export function createMCPToolCacheService(deps: MCPToolCacheDeps): MCPToolCacheS
       serverConfig,
       publicationGeneration,
       publicationRevision,
+      capabilityProfile = STANDARD_MCP_CAPABILITY_PROFILE,
     } = params;
     try {
       const count = Object.keys(serverTools).length;
       const resolvedConfig = await resolveCacheConfig(userId, serverName, serverConfig);
       const configGeneration = resolvedConfig
-        ? getMCPAppToolsPublicationGeneration(resolvedConfig)
+        ? getMCPToolCatalogGeneration(resolvedConfig, capabilityProfile)
         : undefined;
       if (resolvedConfig && requiresEphemeralUserConnection(resolvedConfig)) {
-        logger.debug(
-          `[MCP Cache] Skipped caching ${count} tools for request-scoped server ${serverName} (user: ${userId})`,
-        );
+        logger.debug(`[MCP Cache] Skipped caching ${count} request-scoped tool(s)`);
         return;
       }
-      if (await isAppSharedConfig(serverName, resolvedConfig)) {
+      if (
+        capabilityProfile === STANDARD_MCP_CAPABILITY_PROFILE &&
+        (await isAppSharedConfig(serverName, resolvedConfig))
+      ) {
         const appConfigGeneration =
           userId == null
             ? (publicationGeneration ?? configGeneration)
@@ -499,14 +549,12 @@ export function createMCPToolCacheService(deps: MCPToolCacheDeps): MCPToolCacheS
         if (!replaced) {
           return;
         }
-        logger.debug(`Refreshed app-level MCP tools for ${serverName}`);
+        logger.debug('[MCP Cache] Refreshed app-level server tools');
         return;
       }
       if (setCachedToolsIfCurrent) {
         if (!publicationGeneration || !configGeneration) {
-          logger.debug(
-            `[MCP Cache] Skipped unfenced or unaddressed discovered tools for ${serverName} (user: ${userId})`,
-          );
+          logger.debug('[MCP Cache] Skipped unfenced or unaddressed discovered tools');
           return;
         }
         const current = await setCachedToolsIfCurrent(serverTools, {
@@ -516,17 +564,15 @@ export function createMCPToolCacheService(deps: MCPToolCacheDeps): MCPToolCacheS
           publicationGeneration,
         });
         if (!current) {
-          logger.debug(
-            `[MCP Cache] Ignored stale discovered tools for ${serverName} (user: ${userId})`,
-          );
+          logger.debug('[MCP Cache] Ignored stale discovered tools');
           return;
         }
       } else {
         await writeCachedTools(serverTools, { userId, serverName, configGeneration });
       }
-      logger.debug(`Cached ${count} MCP server tools for ${serverName} (user: ${userId})`);
+      logger.debug(`[MCP Cache] Cached ${count} server tool(s)`);
     } catch (error) {
-      logger.error(`Failed to cache MCP server tools for ${serverName} (user: ${userId}):`, error);
+      logger.error('[MCP Cache] Failed to cache server tools');
       throw error;
     }
   }
@@ -573,17 +619,21 @@ export function createMCPToolCacheService(deps: MCPToolCacheDeps): MCPToolCacheS
     userId: string,
     serverName: string,
     serverConfig?: ParsedServerConfig,
+    capabilityProfile: MCPClientCapabilityProfile = STANDARD_MCP_CAPABILITY_PROFILE,
   ): Promise<LCAvailableTools | null> {
     const resolvedConfig = await resolveCacheConfig(userId, serverName, serverConfig);
     if (resolvedConfig && requiresEphemeralUserConnection(resolvedConfig)) {
       return null;
     }
     try {
-      if (await isAppSharedConfig(serverName, resolvedConfig)) {
+      if (
+        capabilityProfile === STANDARD_MCP_CAPABILITY_PROFILE &&
+        (await isAppSharedConfig(serverName, resolvedConfig))
+      ) {
         if (!resolvedConfig) {
           return null;
         }
-        const configGeneration = getMCPAppToolsPublicationGeneration(resolvedConfig);
+        const configGeneration = getMCPToolCatalogGeneration(resolvedConfig, capabilityProfile);
         const serverTools = await getCachedAppServerTools(serverName, configGeneration);
         if (serverTools == null) {
           return null;
@@ -591,15 +641,21 @@ export function createMCPToolCacheService(deps: MCPToolCacheDeps): MCPToolCacheS
         return normalizeCachedToolKeys(serverTools, serverName);
       }
       const configGeneration = resolvedConfig
-        ? getMCPAppToolsPublicationGeneration(resolvedConfig)
+        ? getMCPToolCatalogGeneration(resolvedConfig, capabilityProfile)
         : undefined;
-      const cached = (await getCachedTools({ userId, serverName, configGeneration })) ?? null;
+      const cached =
+        (await getCachedTools({
+          userId,
+          serverName,
+          configGeneration,
+          allowLegacyMigration: false,
+        })) ?? null;
       if (!cached) {
         return null;
       }
       return normalizeCachedToolKeys(cached, serverName);
-    } catch (error) {
-      logger.error(`[getMCPServerTools] Error fetching cached tools for ${serverName}:`, error);
+    } catch {
+      logger.error('[MCP Cache] Error fetching cached server tools');
       return null;
     }
   }
@@ -609,7 +665,6 @@ export function createMCPToolCacheService(deps: MCPToolCacheDeps): MCPToolCacheS
     syncStaticTools,
     mergeAppTools,
     replaceAppServerTools,
-    reserveAppToolsPublicationRevision,
     cacheMCPServerTools,
     getMCPServerTools,
   };

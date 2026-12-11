@@ -9,8 +9,11 @@ import { campusHoursAliasesFor } from '../src/hoursAliases.js';
 describe.skipIf(process.env.RUN_LIVE_TESTS !== 'true')('live Dash contract', () => {
   it('discovers current Gatsby configuration and reads the weather feed', async () => {
     const config = loadConfig({
-      NODE_ENV: 'test', DATABASE_URL: 'postgres://unused', POLLING_ENABLED: 'false',
-      UPSTREAM_TIMEOUT_MS: '15000', UPSTREAM_RETRIES: '1',
+      NODE_ENV: 'test',
+      DATABASE_URL: 'postgres://unused',
+      POLLING_ENABLED: 'false',
+      UPSTREAM_TIMEOUT_MS: '15000',
+      UPSTREAM_RETRIES: '1',
     });
     const client = new DashClient(config);
     const registry = await new RegistryDiscovery(client).load();
@@ -27,7 +30,9 @@ describe.skipIf(process.env.RUN_LIVE_TESTS !== 'true')('live Dash contract', () 
     });
 
     expect(registry.hours.length).toBeGreaterThan(20);
-    expect(registry.hours.every((source) => campusHoursAliasesFor(source.place).length >= 3)).toBe(true);
+    expect(registry.hours.every((source) => campusHoursAliasesFor(source.place).length >= 3)).toBe(
+      true,
+    );
     expect(registry.dining.length).toBeGreaterThan(3);
     expect(registry.news.length).toBeGreaterThan(5);
     expect(weather.data).toBeTypeOf('object');

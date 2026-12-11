@@ -1,6 +1,7 @@
 import { memo } from 'react';
 import { useFormContext } from 'react-hook-form';
 import { useRecoilValue, useSetRecoilState } from 'recoil';
+import { resolveStatefulCodeEnvironment } from 'librechat-data-provider';
 import {
   Label,
   Button,
@@ -8,26 +9,34 @@ import {
   TrashIcon,
   useToastContext,
   OGDialogTrigger,
+  TooltipAnchor,
   OGDialogTemplate,
 } from '@librechat/client';
 import type { Agent, AgentCreateParams } from 'librechat-data-provider';
 import type { UseMutationResult } from '@tanstack/react-query';
+import { useAuthContext, useGetAgentsConfig, useLocalize } from '~/hooks';
 import { logger, getDefaultAgentFormValues } from '~/utils';
 import { useDeleteAgentMutation } from '~/data-provider';
 import { isEphemeralAgent } from '~/common';
-import { useLocalize } from '~/hooks';
 import store from '~/store';
 
-function DeleteButton({
-  agent_id,
-  setCurrentAgentId,
-  createMutation,
-}: {
+type DeleteAgentProps = {
   agent_id: string;
   setCurrentAgentId: React.Dispatch<React.SetStateAction<string | undefined>>;
   createMutation: UseMutationResult<Agent, Error, AgentCreateParams>;
-}) {
+  /** Runs once the agent is gone, for a host that leaves the editor instead of opening
+   *  the next agent in it. */
+  onDeleted?: () => void;
+};
+
+function useDeleteAgent({
+  setCurrentAgentId,
+  createMutation,
+  onDeleted,
+}: Omit<DeleteAgentProps, 'agent_id'>) {
   const localize = useLocalize();
+  const { user } = useAuthContext();
+  const { agentsConfig } = useGetAgentsConfig();
   const { reset } = useFormContext();
   const { showToast } = useToastContext();
   const setConversation = useSetRecoilState(store.conversationByIndex(0));
@@ -50,10 +59,22 @@ function DeleteButton({
         createMutation.reset();
       }
 
+      if (onDeleted) {
+        onDeleted();
+        return;
+      }
+
       const firstAgent = updatedList[0] as Agent | undefined;
       if (!firstAgent) {
         setCurrentAgentId(undefined);
-        reset(getDefaultAgentFormValues());
+        reset(
+          getDefaultAgentFormValues(
+            resolveStatefulCodeEnvironment(
+              user?.personalization?.statefulCodeEnvironment ?? 'user',
+              agentsConfig?.statefulCodeSessions?.allowedEnvironments,
+            ) ?? 'user',
+          ),
+        );
         setConversation((prev) => (prev ? { ...prev, agent_id: '' } : prev));
         return;
       }
@@ -80,6 +101,64 @@ function DeleteButton({
     },
   });
 
+  return deleteAgent;
+}
+
+function DeleteTemplate({ onConfirm }: { onConfirm: () => void }) {
+  const localize = useLocalize();
+  return (
+    <OGDialogTemplate
+      title={localize('com_ui_delete_agent')}
+      className="max-w-[28.125rem]"
+      main={
+        <>
+          <div className="flex w-full flex-col items-center gap-2">
+            <div className="grid w-full items-center gap-2">
+              <Label htmlFor="delete-agent" className="text-start text-sm font-medium">
+                {localize('com_ui_delete_agent_confirm')}
+              </Label>
+            </div>
+          </div>
+        </>
+      }
+      selection={{
+        selectHandler: onConfirm,
+        selectClasses:
+          'bg-surface-destructive hover:bg-surface-destructive-hover text-text-on-status',
+        selectText: localize('com_ui_delete'),
+      }}
+    />
+  );
+}
+
+/** The same confirmation, opened by something other than its own button, such as a menu
+ *  item. Focus returns to `triggerRef` when it closes. */
+export function DeleteAgentDialog({
+  open,
+  onOpenChange,
+  triggerRef,
+  agent_id,
+  ...rest
+}: DeleteAgentProps & {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  triggerRef?: React.RefObject<HTMLElement | null>;
+}) {
+  const deleteAgent = useDeleteAgent(rest);
+  if (isEphemeralAgent(agent_id)) {
+    return null;
+  }
+  return (
+    <OGDialog open={open} onOpenChange={onOpenChange} triggerRef={triggerRef}>
+      <DeleteTemplate onConfirm={() => deleteAgent.mutate({ agent_id })} />
+    </OGDialog>
+  );
+}
+
+function DeleteButton({ agent_id, ...rest }: DeleteAgentProps) {
+  const localize = useLocalize();
+  const deleteAgent = useDeleteAgent(rest);
+
   if (isEphemeralAgent(agent_id)) {
     return null;
   }
@@ -87,38 +166,23 @@ function DeleteButton({
   return (
     <OGDialog>
       <OGDialogTrigger asChild>
-        <Button
-          size="sm"
-          variant="outline"
-          aria-label={localize('com_ui_delete_agent')}
-          title={localize('com_ui_delete_agent')}
-          type="button"
-        >
-          <div className="flex w-full items-center justify-center gap-2 text-text-destructive">
-            <TrashIcon />
-          </div>
-        </Button>
-      </OGDialogTrigger>
-      <OGDialogTemplate
-        title={localize('com_ui_delete_agent')}
-        className="max-w-[450px]"
-        main={
-          <>
-            <div className="flex w-full flex-col items-center gap-2">
-              <div className="grid w-full items-center gap-2">
-                <Label htmlFor="delete-agent" className="text-left text-sm font-medium">
-                  {localize('com_ui_delete_agent_confirm')}
-                </Label>
+        <TooltipAnchor
+          description={localize('com_ui_delete_agent')}
+          render={
+            <Button
+              size="icon-theme"
+              variant="outline"
+              aria-label={localize('com_ui_delete_agent')}
+              type="button"
+            >
+              <div className="text-text-destructive flex w-full items-center justify-center gap-2">
+                <TrashIcon />
               </div>
-            </div>
-          </>
-        }
-        selection={{
-          selectHandler: () => deleteAgent.mutate({ agent_id }),
-          selectClasses: 'bg-surface-destructive hover:bg-surface-destructive-hover text-white',
-          selectText: localize('com_ui_delete'),
-        }}
-      />
+            </Button>
+          }
+        />
+      </OGDialogTrigger>
+      <DeleteTemplate onConfirm={() => deleteAgent.mutate({ agent_id })} />
     </OGDialog>
   );
 }

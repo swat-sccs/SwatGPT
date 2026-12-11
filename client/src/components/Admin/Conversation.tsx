@@ -5,11 +5,11 @@ import { Button, useToastContext } from '@librechat/client';
 import type { TAdminConversationExport } from '~/data-provider';
 import { useAdminConversation, useExportConversation } from '~/data-provider';
 import { AdminCapability, Require, useAdminAccess } from './access';
+import { conversationPath, userPath } from './Rows';
 import { formatDate, formatInt } from './format';
 import { Loading, ErrorState } from './States';
 import FlagDialog, { FlagList } from './Flag';
 import { triggerDownload } from '~/utils';
-import { conversationPath, userPath } from './Rows';
 import { useLocalize } from '~/hooks';
 import Message from './Message';
 import Pill from './Pill';
@@ -97,7 +97,7 @@ function Content({ conversationId }: { conversationId: string }) {
             </Button>
           </div>
         </div>
-        <dl className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-text-secondary">
+        <dl className="text-text-secondary flex flex-wrap gap-x-4 gap-y-1 text-sm">
           <div>
             <dt className="sr-only">{localize('com_admin_col_owner')}</dt>
             <dd>
