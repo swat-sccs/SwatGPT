@@ -259,6 +259,15 @@ export default defineConfig(({ command }) => ({
               test: /node_modules[\\/](dompurify|uuid|dayjs)[\\/]/,
               priority: 1,
             },
+            /**
+             * SwatGPT: recharts (admin charts) shares d3 modules with mermaid. Without this
+             * group they land in the mermaid chunk, which the vendor chunk then imports at boot.
+             */
+            {
+              name: 'charts',
+              test: /node_modules[\\/](recharts|victory-vendor|d3-[^\\/]+|internmap)[\\/]/,
+              priority: 1,
+            },
             {
               name: 'utilities',
               test: /node_modules[\\/]lodash(?:\.[^\\/]+)?[\\/]/,
