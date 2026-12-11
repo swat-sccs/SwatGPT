@@ -933,12 +933,18 @@ async function validateSuppressions(context: CheckContext): Promise<CheckOutcome
  * workflow-only diff would never execute the assertion guarding it.
  */
 function workflowSelectsWhatItFilters(): string[] {
-  const path = '.github/workflows/static-checks.yml';
+  let path = '.github/workflows/static-checks.yml';
   let workflow: string;
   try {
     workflow = readFileSync(resolve(ROOT, path), 'utf8');
   } catch {
-    return [`${path} could not be read; the lane it defines is what this check runs in`];
+    /* SwatGPT keeps upstream's workflows in .github/workflows-disabled. */
+    path = '.github/workflows-disabled/static-checks.yml';
+    try {
+      workflow = readFileSync(resolve(ROOT, path), 'utf8');
+    } catch {
+      return [`${path} could not be read; the lane it defines is what this check runs in`];
+    }
   }
   const { trigger, lane } = workflowFilters(workflow);
   if (trigger.length === 0 || lane.length === 0) {
