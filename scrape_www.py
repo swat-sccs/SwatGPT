@@ -26,6 +26,8 @@ import requests
 import trafilatura
 
 BASE = "https://www.swarthmore.edu"
+HOST = urlparse(BASE).netloc
+MAX_PAGE_BYTES = 5 * 1024 * 1024
 SITEMAP_PAGES = (f"{BASE}/sitemap.xml?page=1", f"{BASE}/sitemap.xml?page=2")
 OUT_DIR = Path(__file__).parent / "information" / "www"
 MIN_BODY_CHARS = 300
@@ -102,12 +104,31 @@ session = requests.Session()
 session.headers["User-Agent"] = "SwatGPT-WWW-Scraper/1.0 (Swarthmore RAG ingestion)"
 
 
+def on_site(url: str) -> bool:
+    parsed = urlparse(url)
+    return parsed.scheme == "https" and (parsed.hostname or "").lower() == HOST
+
+
+def read_capped(resp: requests.Response) -> str:
+    """Body text, refusing pages over MAX_PAGE_BYTES instead of buffering them whole."""
+    body = bytearray()
+    for chunk in resp.iter_content(chunk_size=65536):
+        body.extend(chunk)
+        if len(body) > MAX_PAGE_BYTES:
+            raise ValueError(f"response exceeds {MAX_PAGE_BYTES} bytes")
+    return body.decode(resp.encoding or "utf-8", errors="replace")
+
+
 def fetch(url: str) -> str:
     for attempt in range(4):
         try:
-            resp = session.get(url, timeout=30)
-            resp.raise_for_status()
-            return resp.text
+            with session.get(url, timeout=30, stream=True) as resp:
+                resp.raise_for_status()
+                # Redirects are followed, so check where we ended up: an off-site page must
+                # not land in the knowledge base under a www.swarthmore.edu source URL.
+                if not on_site(resp.url):
+                    raise ValueError(f"redirected off {HOST} to {resp.url}")
+                return read_capped(resp)
         except requests.RequestException as exc:
             if attempt == 3:
                 raise
@@ -125,6 +146,8 @@ def sitemap_urls() -> list[str]:
 
 
 def allowed(url: str) -> bool:
+    if not on_site(url):
+        return False
     path = urlparse(url).path.strip("/")
     if not path:
         return False
