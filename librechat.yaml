@@ -19,6 +19,9 @@ interface:
   contextUsage: false
   contextCost: false
   buildInfo: true
+  # The admin area (/d/admin) covers usage, and its conversation pages require
+  # read:conversations and write an audit entry; Insights does neither.
+  insights: false
   prompts:
     use: false
     create: false
