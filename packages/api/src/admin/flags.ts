@@ -40,15 +40,48 @@ export function createAdminFlagsHandlers(deps: AdminFlagsDeps): {
 
   async function listFlagsHandler(req: ServerRequest, res: Response): Promise<Response> {
     try {
+      const actor = resolveActor(req);
+      if (!actor) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
       const query = req.query as Record<string, unknown>;
-      const page = await listFlags({
+      const filters = {
         cursor: parseCursor(query.cursor),
         limit: parseLimit(query.limit, DEFAULT_LIMIT, MAX_LIMIT),
         resolved: parseBoolean(query.resolved, 'resolved'),
         reason: parseText(query.reason, 'reason', { max: MAX_REASON_LENGTH }),
         source: parseEnum(query.source, 'source', SOURCES),
         userId: parseObjectId(query.userId, 'userId'),
-      });
+      };
+      const page = await listFlags(filters);
+      /** Flag rows carry conversation titles, owners and reasons, so a non-empty page is a
+       * disclosure and is audited like a conversation list page. */
+      if (page.flags.length > 0) {
+        try {
+          await emitAudit({
+            action: 'conversation.listed',
+            actor,
+            target: { type: 'list', id: filters.userId, name: 'flags' },
+            metadata: {
+              returned: page.flags.length,
+              conversationIds: [...new Set(page.flags.map((f) => f.conversationId))].join(','),
+              ownerIds: [...new Set(page.flags.map((f) => f.userId))].join(','),
+              userId: filters.userId ?? null,
+              resolved: filters.resolved ?? null,
+              reason: filters.reason ?? null,
+              source: filters.source ?? null,
+              page: filters.cursor ? 'next' : 'first',
+            },
+            req,
+          });
+        } catch (auditError) {
+          logger.error(
+            `[${SCOPE}] flag list audit failed (fail-closed); withholding results`,
+            auditError,
+          );
+          return res.status(500).json({ error: 'Failed to record audit entry' });
+        }
+      }
       const body: TAdminFlagsResponse = { flags: page.flags, nextCursor: page.nextCursor };
       return res.status(200).json(body);
     } catch (error) {
