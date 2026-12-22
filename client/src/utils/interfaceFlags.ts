@@ -9,8 +9,9 @@ export function isInterfaceUseEnabled(value: UseFlag, fallback = true): boolean 
   return typeof value === 'boolean' ? value : value.use !== false;
 }
 
+/** `interface.projects` seeds the PROJECTS role permission; `false` or `use: false` turns it off. */
 export function areProjectsEnabled(interfaceConfig?: Partial<TInterfaceConfig>): boolean {
-  return interfaceConfig?.projects === true;
+  return isInterfaceUseEnabled(interfaceConfig?.projects);
 }
 
 export function isFilesPanelEnabled(interfaceConfig?: Partial<TInterfaceConfig>): boolean {
@@ -18,7 +19,7 @@ export function isFilesPanelEnabled(interfaceConfig?: Partial<TInterfaceConfig>)
 }
 
 /** LibreChat treats `HELP_AND_FAQ_URL=/` as "help disabled". */
-export function isHelpUrlEnabled(url: string | undefined): boolean {
+export function isHelpUrlEnabled(url: string | undefined): url is string {
   return !!url && url !== '/';
 }
 

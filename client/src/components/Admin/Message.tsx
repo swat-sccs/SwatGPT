@@ -1,5 +1,5 @@
 import { ThumbsUp, ThumbsDown } from 'lucide-react';
-import { ContentTypes } from 'librechat-data-provider';
+import { ContentTypes, getTagByKey } from 'librechat-data-provider';
 import type {
   TAdminGeneration,
   TMessageContentParts,
@@ -7,8 +7,8 @@ import type {
   TAdminConversationMessage,
 } from 'librechat-data-provider';
 import type { TFeedbackTagKey } from 'librechat-data-provider';
-import type { TranslationKeys } from '~/hooks';
 import type { ReactNode } from 'react';
+import type { TranslationKeys } from '~/hooks';
 import { formatDate, formatInt, formatMs } from './format';
 import { useLocalize } from '~/hooks';
 import { cn } from '~/utils';
@@ -32,7 +32,9 @@ const bodyOf = (message: TAdminConversationMessage): string => {
 
 type TMetaEntry = { term: TranslationKeys; value: ReactNode };
 
-const feedbackTagKey = (key: TFeedbackTagKey): TranslationKeys => `com_ui_feedback_tag_${key}`;
+/** Tag labels live on the shared registry (`other` reads `com_ui_feedback_tag_other_issue`). */
+const feedbackTagKey = (key: TFeedbackTagKey): TranslationKeys =>
+  (getTagByKey(key)?.label ?? `com_ui_feedback_tag_${key}`) as TranslationKeys;
 
 const statusKeys: Record<Exclude<TAdminGenerationStatus, 'ok'>, TranslationKeys> = {
   error: 'com_admin_generation_error',
@@ -85,7 +87,7 @@ function Meta({ generation }: { generation: TAdminGeneration }) {
   return (
     <dl
       aria-label={localize('com_admin_meta_label')}
-      className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-tertiary"
+      className="text-text-tertiary mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs"
     >
       {entries.map((entry) => (
         <div key={entry.term} className="tabular-nums">
@@ -113,7 +115,7 @@ export default function Message({ message }: { message: TAdminConversationMessag
           : 'border-border-medium bg-surface-primary',
       )}
     >
-      <header className="mb-2 flex flex-wrap items-center gap-2 text-xs text-text-secondary">
+      <header className="text-text-secondary mb-2 flex flex-wrap items-center gap-2 text-xs">
         <Pill>{localize(roleKey)}</Pill>
         <span>{message.sender}</span>
         <time dateTime={message.createdAt}>{formatDate(message.createdAt)}</time>
@@ -137,7 +139,7 @@ export default function Message({ message }: { message: TAdminConversationMessag
           </span>
         )}
       </header>
-      <p className="whitespace-pre-wrap break-words text-sm text-text-primary">{bodyOf(message)}</p>
+      <p className="text-text-primary text-sm break-words whitespace-pre-wrap">{bodyOf(message)}</p>
       {message.generation && <Meta generation={message.generation} />}
     </article>
   );

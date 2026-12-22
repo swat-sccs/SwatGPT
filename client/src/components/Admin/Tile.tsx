@@ -6,10 +6,10 @@ type TileProps = { label: string; value: string; hint?: string };
 
 export function Tile({ label, value, hint }: TileProps) {
   return (
-    <div className="rounded-lg border border-border-light bg-surface-primary-alt p-4">
-      <p className="text-xs text-text-secondary">{label}</p>
-      <p className="mt-1 text-2xl font-semibold text-text-primary">{value}</p>
-      {hint && <p className="mt-1 text-xs text-text-tertiary">{hint}</p>}
+    <div className="border-border-light bg-surface-primary-alt rounded-lg border p-4">
+      <p className="text-text-secondary text-xs">{label}</p>
+      <p className="text-text-primary mt-1 text-2xl font-semibold">{value}</p>
+      {hint && <p className="text-text-tertiary mt-1 text-xs">{hint}</p>}
     </div>
   );
 }

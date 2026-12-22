@@ -63,7 +63,10 @@ export class SwatHttpServer {
   private httpServer?: HttpServer;
   private sweeper?: NodeJS.Timeout;
 
-  constructor(private readonly config: Config, private readonly service: SwatService) {}
+  constructor(
+    private readonly config: Config,
+    private readonly service: SwatService,
+  ) {}
 
   async listen(): Promise<void> {
     const app = createMcpExpressApp({
@@ -76,16 +79,25 @@ export class SwatHttpServer {
     app.get('/readyz', async (_req, res) => {
       const database = await this.service.store.ping();
       let registry = false;
-      try { registry = this.service.registry().hashes.length > 0; } catch { registry = false; }
-      res.status(database ? 200 : 503).json({ status: database ? 'ready' : 'not-ready', database, registry });
+      try {
+        registry = this.service.registry().hashes.length > 0;
+      } catch {
+        registry = false;
+      }
+      res
+        .status(database ? 200 : 503)
+        .json({ status: database ? 'ready' : 'not-ready', database, registry });
     });
 
     app.get('/status', async (_req, res) => {
       try {
         res.json(await this.statusReport());
       } catch (error) {
-        log('error', 'Status report failed', { error: error instanceof Error ? error.message : String(error) });
-        if (!res.headersSent) res.status(500).json({ status: 'error', error: 'status unavailable' });
+        log('error', 'Status report failed', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        if (!res.headersSent)
+          res.status(500).json({ status: 'error', error: 'status unavailable' });
       }
     });
 
@@ -93,7 +105,9 @@ export class SwatHttpServer {
       try {
         res.type(metrics.registry.contentType).send(await metrics.render());
       } catch (error) {
-        log('error', 'Metrics collection failed', { error: error instanceof Error ? error.message : String(error) });
+        log('error', 'Metrics collection failed', {
+          error: error instanceof Error ? error.message : String(error),
+        });
         if (!res.headersSent) res.status(500).type('text/plain').send('metrics unavailable');
       }
     });
@@ -104,7 +118,11 @@ export class SwatHttpServer {
         if (sessionId) {
           const session = this.sessions.get(sessionId);
           if (!session) {
-            res.status(404).json({ jsonrpc: '2.0', error: { code: -32001, message: 'Unknown MCP session' }, id: null });
+            res.status(404).json({
+              jsonrpc: '2.0',
+              error: { code: -32001, message: 'Unknown MCP session' },
+              id: null,
+            });
             return;
           }
           this.track(session, res);
@@ -112,12 +130,20 @@ export class SwatHttpServer {
           return;
         }
         if (req.method !== 'POST' || !isMcpInitializeRequest(req.body)) {
-          res.status(400).json({ jsonrpc: '2.0', error: { code: -32000, message: 'MCP initialization required' }, id: null });
+          res.status(400).json({
+            jsonrpc: '2.0',
+            error: { code: -32000, message: 'MCP initialization required' },
+            id: null,
+          });
           return;
         }
         const releaseReservation = this.reserveSession();
         if (!releaseReservation) {
-          res.status(503).json({ jsonrpc: '2.0', error: { code: -32000, message: 'Too many active MCP sessions' }, id: null });
+          res.status(503).json({
+            jsonrpc: '2.0',
+            error: { code: -32000, message: 'Too many active MCP sessions' },
+            id: null,
+          });
           return;
         }
 
@@ -126,7 +152,12 @@ export class SwatHttpServer {
         const transport = new NodeStreamableHTTPServerTransport({
           sessionIdGenerator: () => nextSessionId,
           onsessioninitialized: (id) => {
-            const session: Session = { transport, server: mcpServer, lastSeen: Date.now(), openRequests: 0 };
+            const session: Session = {
+              transport,
+              server: mcpServer,
+              lastSeen: Date.now(),
+              openRequests: 0,
+            };
             this.sessions.set(id, session);
             releaseReservation();
             this.track(session, res);
@@ -149,13 +180,22 @@ export class SwatHttpServer {
         }
         if (!this.sessions.has(nextSessionId)) await closeQuietly(transport, mcpServer);
       } catch (error) {
-        log('error', 'MCP HTTP request failed', { error: error instanceof Error ? error.message : String(error) });
-        if (!res.headersSent) res.status(500).json({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal server error' }, id: null });
+        log('error', 'MCP HTTP request failed', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        if (!res.headersSent)
+          res.status(500).json({
+            jsonrpc: '2.0',
+            error: { code: -32603, message: 'Internal server error' },
+            id: null,
+          });
       }
     });
 
     await new Promise<void>((resolve, reject) => {
-      this.httpServer = app.listen(this.config.port, this.config.host, (error?: Error) => error ? reject(error) : resolve());
+      this.httpServer = app.listen(this.config.port, this.config.host, (error?: Error) =>
+        error ? reject(error) : resolve(),
+      );
       this.httpServer.once('error', reject);
     });
     this.sweeper = setInterval(() => void this.sweepIdleSessions(), SESSION_SWEEP_INTERVAL_MS);
@@ -169,7 +209,10 @@ export class SwatHttpServer {
 
   /** Operator-facing JSON: sessions, registry summary, poll configuration, snapshot ages and last sync runs. Never includes credentials. */
   async statusReport(now = new Date()): Promise<StatusReport> {
-    const [syncRuns, snapshots] = await Promise.all([this.service.store.status(), this.snapshotAges(now)]);
+    const [syncRuns, snapshots] = await Promise.all([
+      this.service.store.status(),
+      this.snapshotAges(now),
+    ]);
     return {
       status: 'ok',
       time: now.toISOString(),
@@ -215,12 +258,20 @@ export class SwatHttpServer {
   }
 
   private async snapshotAges(now: Date): Promise<Record<Domain, SnapshotAge | null>> {
-    const entries = await Promise.all(domains.map(async (domain): Promise<[Domain, SnapshotAge | null]> => {
-      const observed = await this.service.snapshotObservedAt(domain).catch(() => undefined);
-      const observedMs = observed ? new Date(observed).getTime() : Number.NaN;
-      if (Number.isNaN(observedMs)) return [domain, null];
-      return [domain, { observed_at: observed!, age_seconds: Math.max(0, Math.round((now.getTime() - observedMs) / 1000)) }];
-    }));
+    const entries = await Promise.all(
+      domains.map(async (domain): Promise<[Domain, SnapshotAge | null]> => {
+        const observed = await this.service.snapshotObservedAt(domain).catch(() => undefined);
+        const observedMs = observed ? new Date(observed).getTime() : Number.NaN;
+        if (Number.isNaN(observedMs)) return [domain, null];
+        return [
+          domain,
+          {
+            observed_at: observed!,
+            age_seconds: Math.max(0, Math.round((now.getTime() - observedMs) / 1000)),
+          },
+        ];
+      }),
+    );
     return Object.fromEntries(entries) as Record<Domain, SnapshotAge | null>;
   }
 
@@ -231,10 +282,17 @@ export class SwatHttpServer {
    */
   async sweepIdleSessions(now = Date.now()): Promise<number> {
     const idle = [...this.sessions.entries()]
-      .filter(([, session]) => session.openRequests === 0 && now - session.lastSeen > this.config.mcpSessionIdleMs)
+      .filter(
+        ([, session]) =>
+          session.openRequests === 0 && now - session.lastSeen > this.config.mcpSessionIdleMs,
+      )
       .map(([id]) => id);
     await Promise.all(idle.map((id) => this.closeSession(id)));
-    if (idle.length) log('info', 'Closed idle MCP sessions', { closed: idle.length, remaining: this.sessions.size });
+    if (idle.length)
+      log('info', 'Closed idle MCP sessions', {
+        closed: idle.length,
+        remaining: this.sessions.size,
+      });
     return idle.length;
   }
 
@@ -256,10 +314,14 @@ export class SwatHttpServer {
     if (this.sessions.size + this.pendingSessions >= this.config.mcpMaxSessions) {
       const oldest = [...this.sessions.entries()]
         .filter(([, session]) => session.openRequests === 0)
-        .reduce<[string, Session] | undefined>((best, entry) => !best || entry[1].lastSeen < best[1].lastSeen ? entry : best, undefined);
+        .reduce<
+          [string, Session] | undefined
+        >((best, entry) => (!best || entry[1].lastSeen < best[1].lastSeen ? entry : best), undefined);
       if (!oldest) return undefined;
       void this.closeSession(oldest[0]);
-      log('warn', 'Evicted the least recently used MCP session to stay under the session cap', { sessionId: oldest[0] });
+      log('warn', 'Evicted the least recently used MCP session to stay under the session cap', {
+        sessionId: oldest[0],
+      });
     }
     this.pendingSessions += 1;
     let released = false;
@@ -281,22 +343,31 @@ export class SwatHttpServer {
     if (this.sweeper) clearInterval(this.sweeper);
     this.sweeper = undefined;
     await Promise.all([...this.sessions.keys()].map((id) => this.closeSession(id)));
-    if (this.httpServer) await new Promise<void>((resolve, reject) => this.httpServer!.close((error) => error ? reject(error) : resolve()));
+    if (this.httpServer)
+      await new Promise<void>((resolve, reject) =>
+        this.httpServer!.close((error) => (error ? reject(error) : resolve())),
+      );
   }
 }
 
-async function closeQuietly(transport: NodeStreamableHTTPServerTransport, server: McpServer): Promise<void> {
+async function closeQuietly(
+  transport: NodeStreamableHTTPServerTransport,
+  server: McpServer,
+): Promise<void> {
   await transport.close().catch(() => undefined);
   await server.close().catch(() => undefined);
 }
 
 function headerString(value: string | string[] | undefined): string | undefined {
   if (typeof value === 'string' && value.length > 0) return value;
-  if (Array.isArray(value)) return value.find((item) => typeof item === 'string' && item.length > 0);
+  if (Array.isArray(value))
+    return value.find((item) => typeof item === 'string' && item.length > 0);
   return undefined;
 }
 
 function isMcpInitializeRequest(body: unknown): boolean {
   if (isInitializeRequest(body)) return true;
-  return Boolean(body && typeof body === 'object' && (body as { method?: unknown }).method === 'initialize');
+  return Boolean(
+    body && typeof body === 'object' && (body as { method?: unknown }).method === 'initialize',
+  );
 }

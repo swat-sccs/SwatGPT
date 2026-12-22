@@ -1,8 +1,8 @@
 import { Link } from 'react-router-dom';
 import { TableRow, TableCell, TableHead } from '@librechat/client';
 import type { TAdminConversationListItem } from 'librechat-data-provider';
-import { formatInt } from './format';
 import { useLocalize } from '~/hooks';
+import { formatInt } from './format';
 import { ADMIN_ROOT } from './Nav';
 import When from './When';
 import Pill from './Pill';
@@ -44,7 +44,7 @@ export function ConversationRow({
       <TableCell>
         <Link
           to={conversationPath(item.conversationId)}
-          className="font-medium text-text-primary hover:underline"
+          className="text-text-primary font-medium hover:underline"
         >
           {item.title || localize('com_admin_untitled')}
         </Link>
@@ -53,7 +53,7 @@ export function ConversationRow({
         <TableCell>
           <Link to={userPath(item.user.id)} className="hover:underline">
             <span className="block">{item.user.name}</span>
-            <span className="block text-xs text-text-secondary">{item.user.email}</span>
+            <span className="text-text-secondary block text-xs">{item.user.email}</span>
           </Link>
         </TableCell>
       )}
@@ -66,7 +66,7 @@ export function ConversationRow({
       <TableCell>
         {item.flagged && <Pill tone="warning">{localize('com_admin_status_flagged')}</Pill>}
       </TableCell>
-      <TableCell className="whitespace-nowrap text-text-secondary">
+      <TableCell className="text-text-secondary whitespace-nowrap">
         <When iso={item.updatedAt} />
       </TableCell>
     </TableRow>

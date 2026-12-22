@@ -6,6 +6,8 @@ process.env.CREDS_KEY =
 jest.mock(
   '@librechat/data-schemas',
   () => ({
+    getProtectedTelemetryScope:
+      jest.requireActual('@librechat/data-schemas').getProtectedTelemetryScope,
     logger: {
       debug: jest.fn(),
       error: jest.fn(),
@@ -27,6 +29,13 @@ jest.mock('~/admin/secrets', () => ({
     value === 'v3:test:tenant-secret-key' ? 'tenant-secret-key' : undefined,
   ),
 }));
+
+/** `loadFeedback` resets the module registry for every test, which re-evaluated these two
+ * packages each time. They hold no state, so one copy serves every load. */
+const mockAgents = jest.requireActual('@librechat/agents');
+const mockDataProvider = jest.requireActual('librechat-data-provider');
+jest.mock('@librechat/agents', () => mockAgents);
+jest.mock('librechat-data-provider', () => mockDataProvider);
 
 const langfuseEnvKeys = [
   'LANGFUSE_PUBLIC_KEY',
@@ -114,6 +123,32 @@ describe('Langfuse feedback scores', () => {
     jest.clearAllMocks();
   });
 
+  it('does not dispatch audit-only feedback to central or tenant sinks, and a later unprotected write succeeds', async () => {
+    enableTenantFanout();
+    const { sendFeedbackScore } = await loadFeedback();
+    const tenant = appConfigWithLangfuse({
+      publicKey: 'tenant-public-key',
+      secretKey: encryptedTenantSecret(),
+      destination: 'us',
+    });
+    const input = {
+      traceId: 'trace-id',
+      sampled: true,
+      feedback: { rating: 'thumbsUp' as const, text: 'protected-feedback-canary' },
+    };
+    await sendFeedbackScore({
+      ...input,
+      appConfig: { ...tenant, filters: { feedback: { pii: { action: 'audit' } } } },
+    });
+    expect(getFetchMock()).not.toHaveBeenCalled();
+
+    await sendFeedbackScore({ ...input, appConfig: tenant });
+    expect(getFetchMock()).toHaveBeenCalledTimes(2);
+    for (const [, init] of getFetchMock().mock.calls) {
+      expect(init?.body).toEqual(expect.stringContaining('protected-feedback-canary'));
+    }
+  });
+
   it('posts feedback scores when Langfuse tracing is enabled by default', async () => {
     const { sendFeedbackScore } = await loadFeedback();
 
@@ -150,7 +185,7 @@ describe('Langfuse feedback scores', () => {
       name: 'user-feedback',
       value: 1,
       dataType: 'BOOLEAN',
-      comment: 'helpful — nice',
+      comment: 'helpful: nice',
       observationId: 'observation-id',
       metadata: {
         rating: 'thumbsUp',
@@ -164,6 +199,49 @@ describe('Langfuse feedback scores', () => {
     });
     expect(JSON.parse(init?.body as string).metadata).not.toHaveProperty('empty');
     expect(JSON.parse(init?.body as string).metadata).not.toHaveProperty('missing');
+  });
+
+  it('suppresses feedback content under metricsOnly privacy', async () => {
+    const { sendFeedbackScore } = await loadFeedback();
+
+    await sendFeedbackScore({
+      traceId: 'trace-id',
+      feedback: {
+        rating: 'thumbsDown',
+        tag: 'wrong',
+        text: 'the answer leaked my key',
+      },
+      metadata: {
+        messageId: 'message-id',
+        conversationId: 'conversation-id',
+        userId: 'user-id',
+        sender: 'Alice Example',
+        endpoint: 'agents',
+        tokenCount: 42,
+      },
+      appConfig: appConfigWithLangfuse({
+        privacy: { mode: 'metricsOnly' },
+      }),
+    });
+
+    const [, init] = getFetchMock().mock.calls[0];
+    const body = JSON.parse(init?.body as string);
+    expect(body).toMatchObject({
+      id: 'feedback-trace-id',
+      traceId: 'trace-id',
+      name: 'user-feedback',
+      value: 0,
+      dataType: 'BOOLEAN',
+    });
+    expect(body.comment).toBeUndefined();
+    expect(body.metadata).toEqual({
+      rating: 'thumbsDown',
+      messageId: 'message-id',
+      conversationId: 'conversation-id',
+      userId: 'user-id',
+      endpoint: 'agents',
+      tokenCount: 42,
+    });
   });
 
   it('posts feedback scores to the configured Langfuse host', async () => {
@@ -257,6 +335,41 @@ describe('Langfuse feedback scores', () => {
     });
 
     expect(getFetchMock()).not.toHaveBeenCalled();
+  });
+
+  it('does not score a temporary chat unless the deployment opts in', async () => {
+    const { sendFeedbackScore } = await loadFeedback();
+    const score = { traceId: 'trace-id', feedback: { rating: 'thumbsUp' as const } };
+
+    await sendFeedbackScore({ ...score, isTemporary: true });
+    expect(getFetchMock()).not.toHaveBeenCalled();
+
+    await sendFeedbackScore({
+      ...score,
+      isTemporary: true,
+      appConfig: { langfuse: { trace: { temporaryChats: true } } } as AppConfig,
+    });
+    expect(getFetchMock()).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not score a stored permanent row once retention forces chats temporary', async () => {
+    const { sendFeedbackScore } = await loadFeedback();
+    const score = { traceId: 'trace-id', feedback: { rating: 'thumbsUp' as const } };
+    const interfaceConfig = { retentionMode: 'ephemeral' };
+
+    await sendFeedbackScore({
+      ...score,
+      isTemporary: false,
+      appConfig: { interfaceConfig } as AppConfig,
+    });
+    expect(getFetchMock()).not.toHaveBeenCalled();
+
+    await sendFeedbackScore({
+      ...score,
+      isTemporary: false,
+      appConfig: { interfaceConfig, langfuse: { trace: { temporaryChats: true } } } as AppConfig,
+    });
+    expect(getFetchMock()).toHaveBeenCalledTimes(1);
   });
 
   it('preserves a sampled trace when the sample rate decreases', async () => {
@@ -391,6 +504,81 @@ describe('Langfuse feedback scores', () => {
 
     expect(destinationIds).toHaveLength(1);
     expect(getFetchMock()).toHaveBeenCalledTimes(1);
+  });
+
+  it('records the sampling decision of the run a failed turn stands for', async () => {
+    process.env.LANGFUSE_SAMPLE_RATE = '0.5';
+    await loadFeedback();
+    const { getLangfuseTraceMessageFields } = await import('./destinations');
+    const { isLangfuseTraceSampled } = await import('./policy');
+    const { traceIdForMessage } = await import('./trace');
+    const ids = Array.from({ length: 64 }, (_, index) => `id-${index}`);
+    const sampled = (id: string) => isLangfuseTraceSampled(traceIdForMessage(id));
+    const runId = ids.find(sampled) as string;
+    const rowId = ids.find((id) => !sampled(id)) as string;
+
+    await expect(getLangfuseTraceMessageFields(undefined, rowId, { runId })).resolves.toEqual({
+      langfuseCentralTraceExportEnabled: true,
+      langfuseSampled: true,
+      langfuseDestinationIds: [expect.any(String)],
+      langfuseRunId: runId,
+    });
+    await expect(getLangfuseTraceMessageFields(undefined, runId)).resolves.not.toHaveProperty(
+      'langfuseRunId',
+    );
+    await expect(getLangfuseTraceMessageFields(undefined, rowId)).resolves.toMatchObject({
+      langfuseSampled: false,
+    });
+  });
+
+  it('names the run of a failed turn only when that run was created', async () => {
+    await loadFeedback();
+    const { getFailedTurnTraceFields } = await import('./destinations');
+
+    await expect(
+      getFailedTurnTraceFields(undefined, {
+        messageId: 'user-1_',
+        runId: 'run-1',
+        runCreated: false,
+      }),
+    ).resolves.toEqual({});
+    await expect(
+      getFailedTurnTraceFields(undefined, { messageId: 'user-1_', runId: null, runCreated: true }),
+    ).resolves.toEqual({});
+    await expect(
+      getFailedTurnTraceFields(undefined, {
+        messageId: 'user-1_',
+        runId: 'run-1',
+        runCreated: true,
+      }),
+    ).resolves.toMatchObject({ langfuseSampled: true, langfuseRunId: 'run-1' });
+  });
+
+  it('records a temporary turn as untraced unless the deployment opts in', async () => {
+    await loadFeedback();
+    const { getFailedTurnTraceFields, getLangfuseTraceMessageFields } = await import(
+      './destinations'
+    );
+    const optIn = { langfuse: { trace: { temporaryChats: true } } } as AppConfig;
+
+    await expect(
+      getLangfuseTraceMessageFields(undefined, 'message-1', { isTemporary: true }),
+    ).resolves.toEqual({
+      langfuseCentralTraceExportEnabled: true,
+      langfuseSampled: false,
+      langfuseDestinationIds: [],
+    });
+    await expect(
+      getFailedTurnTraceFields(undefined, {
+        messageId: 'user-1_',
+        runId: 'run-1',
+        runCreated: true,
+        isTemporary: true,
+      }),
+    ).resolves.toMatchObject({ langfuseSampled: false, langfuseRunId: 'run-1' });
+    await expect(
+      getLangfuseTraceMessageFields(optIn, 'message-1', { isTemporary: true }),
+    ).resolves.toMatchObject({ langfuseSampled: true });
   });
 
   it('keeps the central destination identity stable when credentials rotate', async () => {
@@ -1030,91 +1218,104 @@ describe('Langfuse feedback scores', () => {
     );
   });
 
-  it('attempts every destination and reports partial feedback score failures', async () => {
-    enableTenantFanout();
-    process.env.LANGFUSE_BASE_URL = 'http://central-langfuse:3000';
-    process.env.LANGFUSE_FANOUT_TENANT_DESTINATIONS = 'eu=http://tenant-langfuse:3000';
-    fetchMock
-      .mockResolvedValueOnce(new Response('central down', { status: 500 }))
-      .mockResolvedValueOnce(new Response(null, { status: 200 }));
-    const { sendFeedbackScore } = await loadFeedback();
-    const { logger } = await import('@librechat/data-schemas');
+  describe('two-destination dispatch failures', () => {
+    const central = 'https://central-score.invalid/api/public/scores';
+    const tenant = 'https://tenant-score.invalid/api/public/scores';
+    const raw = 'SYNTHETIC_RAW_FEEDBACK_MARKER';
+    const appConfig = appConfigWithLangfuse({
+      publicKey: 'tenant-public-key',
+      secretKey: encryptedTenantSecret(),
+      destination: 'eu',
+      privacy: { mode: 'metricsOnly' },
+    });
 
-    await expect(
-      sendFeedbackScore({
+    beforeEach(() => {
+      enableTenantFanout();
+      process.env.LANGFUSE_BASE_URL = 'https://central-score.invalid';
+      process.env.LANGFUSE_FANOUT_TENANT_DESTINATIONS = 'eu=https://tenant-score.invalid';
+    });
+
+    it('delivers a metrics-only score to the tenant while central is pending', async () => {
+      const failed = new Response(raw, { status: 503 });
+      const readBody = jest.spyOn(failed, 'text');
+      let resolveCentral!: (response: Response) => void;
+      const pending = new Promise<Response>((resolve) => {
+        resolveCentral = resolve;
+      });
+      fetchMock.mockImplementation(async (url) => (url === central ? pending : new Response()));
+      const { sendFeedbackScore } = await loadFeedback();
+      const { logger } = await import('@librechat/data-schemas');
+      const score = {
         traceId: 'trace-id',
-        feedback: { rating: 'thumbsUp' },
-        appConfig: appConfigWithLangfuse({
-          publicKey: 'tenant-public-key',
-          secretKey: encryptedTenantSecret(),
-          destination: 'eu',
-        }),
-      }),
-    ).rejects.toThrow('langfuse central score create failed: score create 500: central down');
+        scoreId: 'channel-score',
+        feedback: { rating: 'thumbsUp' as const, tag: raw, text: raw },
+        metadata: { sender: raw, endpoint: 'agents' },
+        appConfig,
+      };
+      const result = sendFeedbackScore(score);
+      const failure = 'central feedback score create failed: HTTP 503';
+      await new Promise((resolve) => setImmediate(resolve));
+      const calls = [...fetchMock.mock.calls];
+      resolveCentral(failed);
+      await expect(result).rejects.toHaveProperty('message', `langfuse ${failure}`);
 
-    expect(getFetchMock()).toHaveBeenCalledTimes(2);
-    expect(logger.error).toHaveBeenCalledWith(
-      expect.stringContaining('[langfuse] central feedback score send failed'),
-      expect.any(Error),
-    );
-  });
+      expect(calls.map(([url]) => url)).toEqual([central, tenant]);
+      for (const [, init] of calls) {
+        expect(init?.method).toBe('POST');
+        expect(JSON.parse(init?.body as string)).toMatchObject({
+          id: 'channel-score',
+          traceId: 'trace-id',
+          metadata: { rating: 'thumbsUp', endpoint: 'agents' },
+        });
+        expect(init?.body).not.toContain(raw);
+      }
+      expect(readBody).not.toHaveBeenCalled();
+      expect(jest.mocked(logger.error).mock.calls).toEqual([[`[langfuse] ${failure}`]]);
+      expect(logger.debug).toHaveBeenCalledWith(
+        expect.stringContaining('tenant feedback score sent'),
+      );
 
-  it('reports tenant feedback score failures after central succeeds', async () => {
-    enableTenantFanout();
-    process.env.LANGFUSE_BASE_URL = 'http://central-langfuse:3000';
-    process.env.LANGFUSE_FANOUT_TENANT_DESTINATIONS = 'eu=http://tenant-langfuse:3000';
-    fetchMock
-      .mockResolvedValueOnce(new Response(null, { status: 200 }))
-      .mockResolvedValueOnce(new Response('tenant down', { status: 503 }));
-    const { sendFeedbackScore } = await loadFeedback();
-    const { logger } = await import('@librechat/data-schemas');
+      fetchMock.mockClear().mockResolvedValue(new Response());
+      await expect(sendFeedbackScore(score)).resolves.toBeUndefined();
+      expect(fetchMock.mock.calls.map(([, init]) => init?.body)).toEqual(
+        calls.map(([, init]) => init?.body),
+      );
+    });
 
-    await expect(
-      sendFeedbackScore({
-        traceId: 'trace-id',
-        feedback: { rating: 'thumbsUp' },
-        appConfig: appConfigWithLangfuse({
-          publicKey: 'tenant-public-key',
-          secretKey: encryptedTenantSecret(),
-          destination: 'eu',
-        }),
-      }),
-    ).rejects.toThrow('langfuse tenant score create failed: score create 503: tenant down');
+    it('reports DELETE status and transport failure without retaining either raw error', async () => {
+      const failed = new Response(raw, { status: 500 });
+      const transport = new Error(raw, { cause: { detail: raw } });
+      fetchMock.mockResolvedValueOnce(failed).mockRejectedValueOnce(transport);
+      const { sendFeedbackScore } = await loadFeedback();
+      const { logger } = await import('@librechat/data-schemas');
+      const score = { traceId: 'trace-id', scoreId: 'channel/score', feedback: null, appConfig };
+      const failures = [
+        'central feedback score delete failed: HTTP 500',
+        'tenant feedback score delete failed: request failed',
+      ];
 
-    expect(getFetchMock()).toHaveBeenCalledTimes(2);
-    expect(logger.debug).toHaveBeenCalledWith(
-      expect.stringContaining('[langfuse] central feedback score sent'),
-    );
-    expect(logger.error).toHaveBeenCalledWith(
-      expect.stringContaining('[langfuse] tenant feedback score send failed'),
-      expect.any(Error),
-    );
-  });
+      const result = sendFeedbackScore(score);
+      await expect(result).rejects.toHaveProperty(
+        'message',
+        failures.map((failure) => `langfuse ${failure}`).join('; '),
+      );
+      await expect(result).rejects.not.toHaveProperty('cause');
+      expect(jest.mocked(logger.error).mock.calls).toEqual(
+        failures.map((failure) => [`[langfuse] ${failure}`]),
+      );
 
-  it('aggregates feedback score failures when every destination fails', async () => {
-    enableTenantFanout();
-    process.env.LANGFUSE_BASE_URL = 'http://central-langfuse:3000';
-    process.env.LANGFUSE_FANOUT_TENANT_DESTINATIONS = 'eu=http://tenant-langfuse:3000';
-    fetchMock
-      .mockResolvedValueOnce(new Response('central down', { status: 500 }))
-      .mockResolvedValueOnce(new Response('tenant down', { status: 503 }));
-    const { sendFeedbackScore } = await loadFeedback();
-
-    await expect(
-      sendFeedbackScore({
-        traceId: 'trace-id',
-        feedback: { rating: 'thumbsUp' },
-        appConfig: appConfigWithLangfuse({
-          publicKey: 'tenant-public-key',
-          secretKey: encryptedTenantSecret(),
-          destination: 'eu',
-        }),
-      }),
-    ).rejects.toThrow(
-      'langfuse central score create failed: score create 500: central down; langfuse tenant score create failed: score create 503: tenant down',
-    );
-
-    expect(getFetchMock()).toHaveBeenCalledTimes(2);
+      fetchMock
+        .mockClear()
+        .mockResolvedValueOnce(new Response(raw, { status: 404 }))
+        .mockResolvedValueOnce(new Response(null, { status: 204 }));
+      jest.mocked(logger.error).mockClear();
+      await expect(sendFeedbackScore(score)).resolves.toBeUndefined();
+      expect(fetchMock.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+        [`${central}/channel%2Fscore`, 'DELETE'],
+        [`${tenant}/channel%2Fscore`, 'DELETE'],
+      ]);
+      expect(logger.error).not.toHaveBeenCalled();
+    });
   });
 
   it.each(['false', '0', 'no', 'off'])(
@@ -1202,5 +1403,237 @@ describe('Langfuse feedback scores', () => {
     });
 
     expect(getFetchMock()).not.toHaveBeenCalled();
+  });
+  it('captures no destinations when central export is suppressed without a fanout route', async () => {
+    delete process.env.LANGFUSE_PUBLIC_KEY;
+    delete process.env.LANGFUSE_SECRET_KEY;
+    process.env.LANGFUSE_FANOUT_TENANT_DESTINATIONS = 'eu=http://tenant-langfuse:3000';
+    await loadFeedback();
+    const { getLangfuseTraceDestinationIds } = await import('./destinations');
+
+    /** `resolveLangfuseExportPlan` reports `disabled` for this shape — no fanout
+     *  route to fall back on — so capturing the configured connection would let
+     *  later feedback reach a project the trace never went to. */
+    await expect(
+      getLangfuseTraceDestinationIds(
+        appConfigWithLangfuse({
+          publicKey: 'tenant-public-key',
+          secretKey: encryptedTenantSecret(),
+          destination: 'eu',
+        }),
+        'trace-id',
+        true,
+        { centralTraceExportEnabled: false },
+      ),
+    ).resolves.toEqual([]);
+  });
+
+  it('records no restriction when a suppressed-central trace has no identifiable destination', async () => {
+    enableTenantFanout();
+    process.env.LANGFUSE_FANOUT_TENANT_DESTINATIONS = 'eu=http://tenant-langfuse:3000';
+    await loadFeedback();
+    const { getLangfuseTraceDestinationIds } = await import('./destinations');
+
+    /** Tenant `projectId` is optional, so this eligible destination carries no
+     *  stable id. An empty list would reject it at feedback time and drop the
+     *  rating; the opt-out is re-asserted through `sendFeedbackScore` instead. */
+    await expect(
+      getLangfuseTraceDestinationIds(
+        appConfigWithLangfuse({
+          publicKey: 'tenant-public-key',
+          secretKey: encryptedTenantSecret(),
+          destination: 'eu',
+          projectId: undefined,
+        }),
+        'trace-id',
+        true,
+        { centralTraceExportEnabled: false },
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it('sends unrestricted suppressed-central feedback to the tenant only', async () => {
+    enableTenantFanout();
+    process.env.LANGFUSE_BASE_URL = 'http://central-langfuse:3000';
+    process.env.LANGFUSE_FANOUT_TENANT_DESTINATIONS = 'eu=http://tenant-langfuse:3000';
+    const { sendFeedbackScore } = await loadFeedback();
+
+    /** The trace reached the tenant through its fanout route while central export
+     *  was suppressed, and left no destination ids to filter on. The rating has to
+     *  follow the same policy: tenant receives it, central stays excluded. */
+    await sendFeedbackScore({
+      traceId: 'trace-id',
+      feedback: { rating: 'thumbsUp' },
+      destinationIds: undefined,
+      centralTraceExportEnabled: false,
+      appConfig: appConfigWithLangfuse({
+        publicKey: 'tenant-public-key',
+        secretKey: encryptedTenantSecret(),
+        destination: 'eu',
+        projectId: undefined,
+      }),
+    });
+
+    expect(getFetchMock()).toHaveBeenCalledTimes(1);
+    expect(getFetchMock()).toHaveBeenCalledWith(
+      'http://tenant-langfuse:3000/api/public/scores',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          Authorization: getTenantAuthorization(),
+        }),
+      }),
+    );
+  });
+
+  it('sends configured headers with score creation', async () => {
+    process.env.LANGFUSE_BASE_URL = 'https://langfuse.internal';
+    const { sendFeedbackScore } = await loadFeedback();
+
+    await sendFeedbackScore({
+      traceId: '86d413435f8b0d7f32d4d010ce769e2e',
+      feedback: { rating: 'thumbsUp' },
+      appConfig: appConfigWithLangfuse({
+        headers: { 'CF-Access-Client-Id': 'proxy-client' },
+      }),
+    });
+
+    expect(getFetchMock()).toHaveBeenCalledWith(
+      'https://langfuse.internal/api/public/scores',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          'CF-Access-Client-Id': 'proxy-client',
+          Authorization: getCentralAuthorization(),
+          'Content-Type': 'application/json',
+        }),
+      }),
+    );
+  });
+
+  it('refuses redirects on requests carrying custom headers', async () => {
+    process.env.LANGFUSE_BASE_URL = 'https://langfuse.internal';
+    const { sendFeedbackScore } = await loadFeedback();
+
+    await sendFeedbackScore({
+      traceId: '86d413435f8b0d7f32d4d010ce769e2e',
+      feedback: { rating: 'thumbsUp' },
+      appConfig: appConfigWithLangfuse({
+        headers: { 'X-Proxy-Token': 'proxy-token' },
+      }),
+    });
+
+    /** Node drops `Authorization` across a cross-origin redirect but keeps
+     *  arbitrary headers, so following one would hand the gateway credential
+     *  to a host that passed no origin check. */
+    const [, init] = getFetchMock().mock.calls[0] as [string, RequestInit];
+    expect(init.redirect).toBe('error');
+  });
+
+  it('keeps default redirect handling when no custom headers are configured', async () => {
+    const { sendFeedbackScore } = await loadFeedback();
+
+    await sendFeedbackScore({
+      traceId: '86d413435f8b0d7f32d4d010ce769e2e',
+      feedback: { rating: 'thumbsUp' },
+      appConfig: appConfigWithLangfuse({}),
+    });
+
+    const [, init] = getFetchMock().mock.calls[0] as [string, RequestInit];
+    expect(init.redirect).toBeUndefined();
+  });
+
+  it('withholds configured headers from an unconfigured origin', async () => {
+    const { sendFeedbackScore } = await loadFeedback();
+
+    await sendFeedbackScore({
+      traceId: '86d413435f8b0d7f32d4d010ce769e2e',
+      feedback: { rating: 'thumbsUp' },
+      appConfig: appConfigWithLangfuse({
+        headers: { 'CF-Access-Client-Id': 'internal-gateway-token' },
+      }),
+    });
+
+    /** Default central export is Langfuse Cloud, which the operator never
+     *  pointed at — a gateway credential must not be disclosed to it. */
+    const [url, init] = getFetchMock().mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://cloud.langfuse.com/api/public/scores');
+    expect(JSON.stringify(init.headers)).not.toContain('internal-gateway-token');
+  });
+
+  it('sends configured headers with score deletion', async () => {
+    process.env.LANGFUSE_BASE_URL = 'https://langfuse.internal';
+    const { sendFeedbackScore } = await loadFeedback();
+
+    await sendFeedbackScore({
+      traceId: '86d413435f8b0d7f32d4d010ce769e2e',
+      feedback: null,
+      appConfig: appConfigWithLangfuse({
+        headers: { 'CF-Access-Client-Id': 'proxy-client' },
+      }),
+    });
+
+    expect(getFetchMock()).toHaveBeenCalledWith(
+      expect.stringContaining('/api/public/scores/'),
+      expect.objectContaining({
+        method: 'DELETE',
+        headers: expect.objectContaining({
+          'CF-Access-Client-Id': 'proxy-client',
+          Authorization: getCentralAuthorization(),
+        }),
+      }),
+    );
+  });
+
+  it.each(['Authorization', 'authorization', 'AUTHORIZATION'])(
+    'never lets a configured %s header displace the Langfuse authorization',
+    async (headerName) => {
+      const { sendFeedbackScore } = await loadFeedback();
+
+      await sendFeedbackScore({
+        traceId: '86d413435f8b0d7f32d4d010ce769e2e',
+        feedback: { rating: 'thumbsUp' },
+        appConfig: appConfigWithLangfuse({
+          headers: { [headerName]: 'Bearer proxy-token' },
+        }),
+      });
+
+      const [, init] = getFetchMock().mock.calls[0] as [string, RequestInit];
+      const headers = init.headers as Record<string, string>;
+      /** A surviving case variant would be *appended* by fetch, sending a
+       *  combined "Bearer proxy-token, Basic ..." value rather than ours. */
+      expect(
+        Object.keys(headers).filter((key) => key.toLowerCase() === 'authorization'),
+      ).toHaveLength(1);
+      expect(Object.values(headers)).toContain(getCentralAuthorization());
+      expect(Object.values(headers)).not.toContain('Bearer proxy-token');
+    },
+  );
+
+  it('sends configured headers with the central project identity lookup', async () => {
+    delete process.env.LANGFUSE_PROJECT_ID;
+    process.env.LANGFUSE_BASE_URL = 'https://langfuse.internal';
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ data: [{ id: 'discovered-project' }] }), { status: 200 }),
+    );
+    const { sendFeedbackScore } = await loadFeedback();
+
+    await sendFeedbackScore({
+      traceId: '86d413435f8b0d7f32d4d010ce769e2e',
+      feedback: { rating: 'thumbsUp' },
+      appConfig: appConfigWithLangfuse({
+        headers: { 'CF-Access-Client-Id': 'proxy-client' },
+      }),
+    });
+
+    expect(getFetchMock()).toHaveBeenCalledWith(
+      'https://langfuse.internal/api/public/projects',
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          'CF-Access-Client-Id': 'proxy-client',
+          Authorization: getCentralAuthorization(),
+        }),
+      }),
+    );
   });
 });
