@@ -29,6 +29,7 @@ const textPart = (text: string): MessageContentComplex => ({ type: 'text', text 
 const toolPart = (name: string): MessageContentComplex =>
   ({ type: 'tool_call', tool_call: { name, args: '{}', id: `call_${name}` } }) as never;
 const errorPart = (error: string): MessageContentComplex => ({ type: 'error', error }) as never;
+const steerPart = (steer: string): MessageContentComplex => ({ type: 'steer', steer }) as never;
 const thinkPart = (think: string): MessageContentComplex => ({ type: 'think', think }) as never;
 
 function createInput(overrides: Partial<RecordGenerationInput> = {}): RecordGenerationInput {
@@ -385,6 +386,24 @@ describe('recordGeneration', () => {
     await recordGeneration(deps, createInput({ contentParts: [textPart('more text')] }));
     expect(deps.findKeywordFlags).toHaveBeenCalledWith('', 'more text');
     expect(deps.createFlag).toHaveBeenCalledTimes(1);
+  });
+
+  it('screens messages the user steered into the run as part of the prompt', async () => {
+    const deps = createDeps();
+    await recordGeneration(
+      deps,
+      createInput({
+        contentParts: [
+          textPart('Checking.'),
+          steerPart('and the menu tomorrow?'),
+          textPart('Here you go.'),
+        ],
+      }),
+    );
+    expect(deps.findKeywordFlags).toHaveBeenCalledWith(
+      'What is for lunch?\nand the menu tomorrow?',
+      'Checking.\nHere you go.',
+    );
   });
 
   it('never throws when keyword screening itself fails', async () => {
