@@ -105,10 +105,11 @@ describe('createAdminUsageHandlers', () => {
 
     it('rejects dates before 1970 or more than a year ahead', async () => {
       const handlers = createAdminUsageHandlers(createDeps());
-      for (const query of [
+      const queries: Record<string, string>[] = [
         { bucket: 'day', from: '-200000-01-01T00:00:00.000Z' },
         { bucket: 'day', all: 'true', to: '+275760-01-01T00:00:00.000Z' },
-      ]) {
+      ];
+      for (const query of queries) {
         const { req, res, status } = createReqRes({ query });
         await handlers.timeseries(req, res);
         expect(status).toHaveBeenCalledWith(400);
