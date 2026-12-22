@@ -18,6 +18,7 @@ import type { OversightAuditDeps } from '~/oversight/audit';
 import type { ServerRequest } from '~/types/http';
 import { createOversightAudit, resolveActor } from '~/oversight/audit';
 import { writeConversationJsonl } from '~/oversight/export';
+import { retentionExpiry } from '~/oversight/retention';
 import {
   QueryError,
   parseBoolean,
@@ -327,7 +328,9 @@ export function createAdminConversationsHandlers(deps: AdminConversationsDeps): 
         source: 'manual',
         createdBy: actor.userId,
         tenantId: actor.tenantId,
-        expiredAt: owner.expiredAt,
+        // A temporary conversation's flag goes with it; otherwise the oversight retention
+        // window applies, as it does to keyword flags and generation rows.
+        expiredAt: owner.expiredAt ?? retentionExpiry() ?? null,
       });
       try {
         await emitAudit({

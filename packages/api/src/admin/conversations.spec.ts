@@ -651,6 +651,33 @@ describe('createAdminConversationsHandlers', () => {
       expect(deps.createFlagAdmin).toHaveBeenCalledWith(expect.objectContaining({ expiredAt }));
     });
 
+    it('applies OVERSIGHT_RETENTION_DAYS to a manual flag on a permanent conversation', async () => {
+      const previous = process.env.OVERSIGHT_RETENTION_DAYS;
+      process.env.OVERSIGHT_RETENTION_DAYS = '30';
+      try {
+        const deps = createDeps();
+        const handlers = createAdminConversationsHandlers(deps);
+        const { req, res, status } = createReqRes({
+          params: { conversationId: 'c1' },
+          body: { reason: 'threat' },
+        });
+        const before = Date.now();
+
+        await handlers.flagConversation(req, res);
+
+        expect(status).toHaveBeenCalledWith(201);
+        const { expiredAt } = (deps.createFlagAdmin as jest.Mock).mock.calls[0][0];
+        expect(expiredAt).toBeInstanceOf(Date);
+        expect(expiredAt.getTime()).toBeGreaterThanOrEqual(before + 30 * 24 * 60 * 60 * 1000);
+      } finally {
+        if (previous === undefined) {
+          delete process.env.OVERSIGHT_RETENTION_DAYS;
+        } else {
+          process.env.OVERSIGHT_RETENTION_DAYS = previous;
+        }
+      }
+    });
+
     it('returns 404 when the conversation does not exist', async () => {
       const deps = createDeps({ findConversationOwner: jest.fn().mockResolvedValue(null) });
       const handlers = createAdminConversationsHandlers(deps);
