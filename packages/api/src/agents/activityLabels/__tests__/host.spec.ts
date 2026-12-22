@@ -4,19 +4,23 @@ import {
   mapCollectedMetadataToUsage,
   resolveActivityConfig,
   resolveActivityPhaseConfig,
+  resolveReasoningLabelConfig,
   resolveActivityLabelModel,
 } from '../host';
 
 const mockGetOptions = jest.fn(async (_params: unknown) => ({
   llmConfig: { model: 'resolved' },
 }));
+const mockResolveConfigHeaders = jest.fn();
 jest.mock('~/endpoints/config/providers', () => ({
   getProviderConfig: jest.fn(() => ({
     getOptions: (params: unknown) => mockGetOptions(params),
     customEndpointConfig: undefined,
   })),
 }));
-jest.mock('~/utils/headers', () => ({ resolveConfigHeaders: jest.fn() }));
+jest.mock('~/utils/headers', () => ({
+  resolveConfigHeaders: (...args: unknown[]) => mockResolveConfigHeaders(...args),
+}));
 
 const appConfig = (endpoints: Record<string, unknown>): AppConfig =>
   ({ endpoints }) as unknown as AppConfig;
@@ -169,6 +173,57 @@ describe('resolveActivityPhaseConfig', () => {
   });
 });
 
+describe('resolveReasoningLabelConfig', () => {
+  it('is independently opt-in and inherits activity model and endpoint settings', () => {
+    const config = resolveReasoningLabelConfig(
+      appConfig({
+        openAI: {
+          activityModel: 'activity-model',
+          activityEndpoint: 'anthropic',
+        },
+      }),
+      'openAI',
+    );
+    expect(config).toMatchObject({
+      enabled: false,
+      model: 'activity-model',
+      endpoint: 'anthropic',
+    });
+  });
+
+  it('resolves dedicated tuning field-by-field through the public endpoint', () => {
+    const config = resolveReasoningLabelConfig(
+      appConfig({
+        all: { reasoningLabelUpdateIntervalMs: 2_000 },
+        agents: {
+          reasoningLabel: true,
+          reasoningLabelModel: 'reasoning-model',
+          reasoningLabelPrompt: 'reasoning prompt',
+          reasoningLabelMinChars: 600,
+        },
+        openAI: {
+          reasoningLabelEndpoint: 'google',
+          reasoningLabelUpdateChars: 450,
+          reasoningLabelMaxPerRun: 6,
+        },
+      }),
+      'openAI',
+      undefined,
+      'agents',
+    );
+    expect(config).toEqual({
+      enabled: true,
+      model: 'reasoning-model',
+      endpoint: 'google',
+      prompt: 'reasoning prompt',
+      minChars: 600,
+      updateChars: 450,
+      updateIntervalMs: 2_000,
+      maxPerRun: 6,
+    });
+  });
+});
+
 describe('resolveActivityLabelModel model precedence', () => {
   const db = {} as EndpointDbMethods;
   const resolve = (endpointConfig: Record<string, unknown>) =>
@@ -181,6 +236,24 @@ describe('resolveActivityLabelModel model precedence', () => {
 
   beforeEach(() => {
     mockGetOptions.mockClear();
+    mockResolveConfigHeaders.mockClear();
+  });
+
+  it('uses the request tenant when resolving activity model headers', async () => {
+    await resolveActivityLabelModel({
+      req: {
+        tenantId: 'request-tenant',
+        user: { tenantId: 'stale-user-tenant' },
+        config: appConfig({ openAI: { activityLabel: true } }),
+      } as unknown as ServerRequest,
+      agent: { endpoint: 'openAI', model_parameters: { model: 'run-model' } },
+      ids: { conversationId: 'conversation-1' },
+      db,
+    });
+
+    expect(mockResolveConfigHeaders).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: 'request-tenant' }),
+    );
   });
 
   /** An EXPLICIT `activityModel: current_model` names the run model — a
@@ -295,23 +368,23 @@ describe('mapCollectedMetadataToUsage cache tokens', () => {
       },
     ]);
     expect(usage).toEqual({
-      input_tokens: 100,
+      input_tokens: 190,
       output_tokens: 9,
       input_token_details: { cache_read: 80, cache_creation: 10 },
     });
   });
 
-  it('maps OpenAI cached_tokens to cache_read', () => {
+  it('maps OpenAI cached_tokens and cache_write_tokens to cache_read and cache_creation', () => {
     const [usage] = mapCollectedMetadataToUsage([
       {
         usage: {
           prompt_tokens: 50,
           completion_tokens: 7,
-          prompt_tokens_details: { cached_tokens: 40 },
+          prompt_tokens_details: { cached_tokens: 40, cache_write_tokens: 6 },
         },
       },
     ]);
-    expect(usage.input_token_details).toEqual({ cache_read: 40, cache_creation: undefined });
+    expect(usage.input_token_details).toEqual({ cache_read: 40, cache_creation: 6 });
   });
 
   it('passes through LangChain-standard input_token_details', () => {

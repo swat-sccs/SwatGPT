@@ -18,6 +18,10 @@ services:
         condition: service_healthy
     environment:
       TZ: America/New_York
+      # SwatGPT is served over HTTPS through a reverse proxy. Upstream's base file sets 0 (no
+      # proxy); without trusting one hop, Express sees plain HTTP, never sets the Secure OpenID
+      # session cookie, and every login fails with "Unable to verify authorization request state".
+      TRUST_PROXY: '1'
     volumes:
       - type: bind
         source: ./librechat.yaml

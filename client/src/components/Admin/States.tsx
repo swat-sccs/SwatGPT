@@ -49,7 +49,7 @@ export function ErrorState({
   return (
     <div
       role="alert"
-      className="flex items-center justify-between gap-4 rounded-lg border border-border-medium p-4 text-sm text-text-destructive"
+      className="border-border-medium text-text-destructive flex items-center justify-between gap-4 rounded-lg border p-4 text-sm"
     >
       <span>{message ?? rejected ?? localize('com_admin_error_loading')}</span>
       {onRetry && rejected === undefined && (
@@ -66,7 +66,7 @@ export function Empty({ message }: { message?: string }) {
   return (
     <p
       role="status"
-      className="rounded-lg border border-dashed border-border-medium p-6 text-center text-sm text-text-secondary"
+      className="border-border-medium text-text-secondary rounded-lg border border-dashed p-6 text-center text-sm"
     >
       {message ?? localize('com_admin_empty')}
     </p>
@@ -76,7 +76,7 @@ export function Empty({ message }: { message?: string }) {
 export function ActionError() {
   const localize = useLocalize();
   return (
-    <p role="alert" className="w-full text-sm text-text-destructive">
+    <p role="alert" className="text-text-destructive w-full text-sm">
       {localize('com_admin_action_failed')}
     </p>
   );

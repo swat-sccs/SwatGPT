@@ -20,8 +20,10 @@ interface HealthcheckOptions {
 
 export async function runHealthcheck(options: HealthcheckOptions = {}): Promise<number> {
   const endpoint = options.endpoint ?? `http://127.0.0.1:${process.env.PORT ?? '3000'}/healthz`;
-  const timeoutMs = options.timeoutMs ?? positiveInt(process.env.HEALTHCHECK_PROBE_TIMEOUT_MS, 4_000);
-  const failureThreshold = options.failureThreshold ?? positiveInt(process.env.HEALTHCHECK_FAILURE_THRESHOLD, 3);
+  const timeoutMs =
+    options.timeoutMs ?? positiveInt(process.env.HEALTHCHECK_PROBE_TIMEOUT_MS, 4_000);
+  const failureThreshold =
+    options.failureThreshold ?? positiveInt(process.env.HEALTHCHECK_FAILURE_THRESHOLD, 3);
   const failureFile = options.failureFile ?? '/tmp/swatgpt-mcp-health-failures';
   const pidFile = options.pidFile ?? DEFAULT_PID_FILE;
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -39,7 +41,9 @@ export async function runHealthcheck(options: HealthcheckOptions = {}): Promise<
     const reason = error instanceof Error ? error.message : String(error);
     log(`SwatGPT MCP health probe failed (${failures}/${failureThreshold}): ${reason}`);
     if (failures >= failureThreshold) {
-      log('SwatGPT MCP remained unresponsive; terminating the server so Docker can restart the container');
+      log(
+        'SwatGPT MCP remained unresponsive; terminating the server so Docker can restart the container',
+      );
       await killProcess();
     }
     return 1;
@@ -51,7 +55,11 @@ export async function runHealthcheck(options: HealthcheckOptions = {}): Promise<
  * PID 1 of a PID namespace, so without a PID file the fallback is a SIGTERM to the container
  * init, which forwards it to the server when the service runs with `init: true`.
  */
-export async function terminateServer(pidFile: string, kill: KillSignal, log: (message: string) => void): Promise<void> {
+export async function terminateServer(
+  pidFile: string,
+  kill: KillSignal,
+  log: (message: string) => void,
+): Promise<void> {
   const pid = await readPid(pidFile);
   if (pid === undefined) {
     log(`No server PID recorded at ${pidFile}; sending SIGTERM to PID 1`);

@@ -1,4 +1,4 @@
-version: 1.3.14
+version: 1.3.19
 
 cache: true
 
@@ -95,7 +95,7 @@ modelSpecs:
         - Where is McCabe Library and what are its hours?
       preset:
         endpoint: SwatGPT
-        model: Qwen/Qwen3.6-35B-A3B-FP8
+        model: qwen3.8-flash-next
         temperature: 0.3
         top_p: 0.8
         max_tokens: 1536
@@ -162,12 +162,12 @@ endpoints:
     - name: 'SwatGPT'
       apiKey: '${VLLM_API_KEY}'
       iconURL: '/assets/sccs.png'
-      baseURL: 'http://loon.sccs.swarthmore.edu:8000/v1'
+      baseURL: '${MODEL_BASE_URL}'
       models:
-        default: ['Qwen/Qwen3.6-35B-A3B-FP8']
+        default: ['qwen3.8-flash-next']
         fetch: true
       titleConvo: true
-      titleModel: 'Qwen/Qwen3.6-35B-A3B-FP8'
+      titleModel: 'qwen3.8-flash-next'
       modelDisplayLabel: 'SwatGPT'
       addParams:
         streamUsage: true

@@ -218,14 +218,18 @@ async function runRetrievalOnly(
   questions: Question[],
 ): Promise<void> {
   if (!(await probeQdrant(env))) {
-    throw new Error('--retrieval-only needs the live stack: QDRANT_URL, TEI_EMBEDDINGS_URL, TEI_RERANK_URL');
+    throw new Error(
+      '--retrieval-only needs the live stack: QDRANT_URL, TEI_EMBEDDINGS_URL, TEI_RERANK_URL',
+    );
   }
   process.env.TEI_EMBEDDINGS_URL = env.TEI_EMBEDDINGS_URL;
   process.env.TEI_RERANK_URL = env.TEI_RERANK_URL;
   process.env.QDRANT_URL = env.QDRANT_URL;
   const retriever = createLiveRetriever();
   const startedAt = new Date();
-  process.stderr.write(`eval: retrieval only, ${questions.length} cases, concurrency ${options.concurrency}\n`);
+  process.stderr.write(
+    `eval: retrieval only, ${questions.length} cases, concurrency ${options.concurrency}\n`,
+  );
   const cases = await mapPool(questions, options.concurrency, (question) =>
     retrievalCase(retriever, corpus, question),
   );
@@ -237,7 +241,7 @@ async function runRetrievalOnly(
       questionSet: options.questions,
       notes: [
         `Retrieval: production retrieveKbContextDetailed against Qdrant at ${env.QDRANT_URL}; no generation.`,
-        'Recall@8 counts a case\'s expected source URLs among the entries of the final-turn context block.',
+        "Recall@8 counts a case's expected source URLs among the entries of the final-turn context block.",
       ],
     },
     summary: summarizeRetrieval(cases),

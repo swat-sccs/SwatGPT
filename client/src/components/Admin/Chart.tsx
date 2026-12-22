@@ -1,5 +1,14 @@
 import { useId, useState } from 'react';
 import {
+  Table,
+  Button,
+  TableRow,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+} from '@librechat/client';
+import {
   Bar,
   Line,
   XAxis,
@@ -9,17 +18,8 @@ import {
   ComposedChart,
   ResponsiveContainer,
 } from 'recharts';
-import {
-  Table,
-  Button,
-  TableRow,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-} from '@librechat/client';
-import type { TooltipProps } from 'recharts';
 import type { TAdminUsageBucket, TAdminUsagePoint } from 'librechat-data-provider';
+import type { TooltipProps } from 'recharts';
 import type { TranslationKeys } from '~/hooks';
 import { formatCompact, formatBucket, formatInt, formatTick } from './format';
 import { useLocalize } from '~/hooks';
@@ -62,7 +62,7 @@ const tickStyle = { fill: AXIS, fontSize: 11, fontVariantNumeric: 'tabular-nums'
 function Legend({ series }: { series: Series[] }) {
   const localize = useLocalize();
   return (
-    <ul className="flex flex-wrap gap-4 text-xs text-text-secondary">
+    <ul className="text-text-secondary flex flex-wrap gap-4 text-xs">
       {series.map((item) => (
         <li key={item.key} className="flex items-center gap-1.5">
           <span
@@ -92,8 +92,8 @@ function Tip({
   }
   const byKey = new Map(payload.map((entry) => [entry.dataKey, entry.value]));
   return (
-    <div className="rounded-lg border border-border-light bg-surface-dialog p-2 text-xs shadow-lg">
-      <p className="mb-1 text-text-secondary">{formatBucket(label, bucket)}</p>
+    <div className="border-border-light bg-surface-dialog rounded-lg border p-2 text-xs shadow-lg">
+      <p className="text-text-secondary mb-1">{formatBucket(label, bucket)}</p>
       {series.map((item) => (
         <p key={item.key} className="flex items-center gap-2">
           <span
@@ -101,7 +101,7 @@ function Tip({
             className="inline-block h-0.5 w-3"
             style={{ backgroundColor: item.color }}
           />
-          <span className="font-semibold tabular-nums text-text-primary">
+          <span className="text-text-primary font-semibold tabular-nums">
             {formatInt(byKey.get(item.key) ?? null)}
           </span>
           <span className="text-text-secondary">{localize(item.labelKey)}</span>
@@ -123,9 +123,9 @@ function Panel({
   bucket: TAdminUsageBucket;
 }) {
   return (
-    <figure className="rounded-lg border border-border-light bg-surface-primary-alt p-4">
+    <figure className="border-border-light bg-surface-primary-alt rounded-lg border p-4">
       <figcaption className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <span className="text-sm font-medium text-text-primary">{title}</span>
+        <span className="text-text-primary text-sm font-medium">{title}</span>
         <Legend series={series} />
       </figcaption>
       <div className="h-56 w-full">
@@ -201,7 +201,7 @@ function DataTable({ points, bucket }: { points: TAdminUsagePoint[]; bucket: TAd
       <TableBody>
         {points.map((point) => (
           <TableRow key={point.t}>
-            <TableCell className="whitespace-nowrap p-2">{formatBucket(point.t, bucket)}</TableCell>
+            <TableCell className="p-2 whitespace-nowrap">{formatBucket(point.t, bucket)}</TableCell>
             {tableColumns.map((column) => (
               <TableCell key={column.key} className="p-2 text-right tabular-nums">
                 {formatInt(point[column.key])}

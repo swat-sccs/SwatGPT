@@ -24,14 +24,29 @@ describe('LibreChat streamable-http handshake', () => {
     await client.connect(transport);
 
     const listed = await client.listTools();
-    expect(listed.tools.map((tool) => tool.name)).toEqual(expect.arrayContaining([
-      'get_alerts', 'get_weather', 'get_campus_hours', 'get_open_now', 'get_dining_menus', 'search_campus_events',
-      'search_campus_news', 'get_transit_departures', 'get_sports', 'get_mind_candy',
-      'get_campus_resources', 'search_archive', 'get_data_status',
-    ]));
+    expect(listed.tools.map((tool) => tool.name)).toEqual(
+      expect.arrayContaining([
+        'get_alerts',
+        'get_weather',
+        'get_campus_hours',
+        'get_open_now',
+        'get_dining_menus',
+        'search_campus_events',
+        'search_campus_news',
+        'get_transit_departures',
+        'get_sports',
+        'get_mind_candy',
+        'get_campus_resources',
+        'search_archive',
+        'get_data_status',
+      ]),
+    );
     expect(listed.tools).toHaveLength(13);
 
-    const result = await client.callTool({ name: 'get_campus_hours', arguments: { place: 'Sharples' } });
+    const result = await client.callTool({
+      name: 'get_campus_hours',
+      arguments: { place: 'Sharples' },
+    });
     expect(result.isError).not.toBe(true);
     expect(result.structuredContent).toMatchObject({
       items: [{ place: 'Sharples Dining Hall' }],
@@ -46,7 +61,9 @@ describe('LibreChat streamable-http handshake', () => {
   it('serves Prometheus metrics that reflect tool calls', async () => {
     const { port } = await listen();
     const client = new Client({ name: 'librechat', version: '1.30.0' });
-    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`)));
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`)),
+    );
     await client.callTool({ name: 'get_campus_hours', arguments: { place: 'Sharples' } });
     await client.close();
 
@@ -54,7 +71,9 @@ describe('LibreChat streamable-http handshake', () => {
     const body = await response.text();
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toContain('text/plain');
-    expect(body).toMatch(/swatgpt_mcp_tool_calls_total\{tool="get_campus_hours",result="success"\} [1-9]/);
+    expect(body).toMatch(
+      /swatgpt_mcp_tool_calls_total\{tool="get_campus_hours",result="success"\} [1-9]/,
+    );
     expect(body).toMatch(/# TYPE swatgpt_mcp_snapshot_age_seconds gauge/);
 
     const health = await fetch(`http://127.0.0.1:${port}/healthz`);
@@ -66,7 +85,7 @@ describe('LibreChat streamable-http handshake', () => {
     await initialize(port);
 
     const response = await fetch(`http://127.0.0.1:${port}/status`);
-    const body = await response.json() as Record<string, unknown>;
+    const body = (await response.json()) as Record<string, unknown>;
 
     expect(response.status).toBe(200);
     expect(body).toMatchObject({
@@ -77,7 +96,9 @@ describe('LibreChat streamable-http handshake', () => {
       snapshots: { hours: { age_seconds: expect.any(Number) }, weather: null },
       sync_runs: [{ job: 'alerts', status: 'success' }],
     });
-    expect((body.snapshots as { hours: { age_seconds: number } }).hours.age_seconds).toBeGreaterThanOrEqual(60);
+    expect(
+      (body.snapshots as { hours: { age_seconds: number } }).hours.age_seconds,
+    ).toBeGreaterThanOrEqual(60);
     expect(JSON.stringify(body)).not.toContain('postgres://');
   });
 
@@ -104,16 +125,24 @@ describe('LibreChat streamable-http handshake', () => {
       result: expect.objectContaining({ protocolVersion: expect.any(String) }),
     });
 
-    await mcpRequest(port, {
-      jsonrpc: '2.0',
-      method: 'notifications/initialized',
-    }, sessionId);
+    await mcpRequest(
+      port,
+      {
+        jsonrpc: '2.0',
+        method: 'notifications/initialized',
+      },
+      sessionId,
+    );
 
-    const listed = await mcpRequest(port, {
-      jsonrpc: '2.0',
-      id: 2,
-      method: 'tools/list',
-    }, sessionId);
+    const listed = await mcpRequest(
+      port,
+      {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/list',
+      },
+      sessionId,
+    );
 
     expect(listed.status).toBe(200);
     const tools = jsonRpcMethod(listed.body).result?.tools as Array<{ name: string }> | undefined;
@@ -156,20 +185,30 @@ async function listen(
     config: { mcpToolTimeoutMs: 5_000 },
     store: { ping: async () => true, status: async () => [{ job: 'alerts', status: 'success' }] },
     registry: () => ({
-      loadedAt: '2026-10-26T00:00:00.000Z', hashes: ['test'], hours: [{}, {}], dining: [{}], news: [], announcementCalendars: [], resources: [],
+      loadedAt: '2026-10-26T00:00:00.000Z',
+      hashes: ['test'],
+      hours: [{}, {}],
+      dining: [{}],
+      news: [],
+      announcementCalendars: [],
+      resources: [],
     }),
-    snapshotObservedAt: async (domain: string) => domain === 'hours' ? new Date(Date.now() - 60_000).toISOString() : undefined,
+    snapshotObservedAt: async (domain: string) =>
+      domain === 'hours' ? new Date(Date.now() - 60_000).toISOString() : undefined,
     getHours,
   } as unknown as SwatService;
-  const server = new SwatHttpServer(loadConfig({
-    NODE_ENV: 'test',
-    HOST: '127.0.0.1',
-    PORT: String(port),
-    MCP_ALLOWED_HOSTS: allowedHosts,
-    POLLING_ENABLED: 'false',
-    DATABASE_URL: 'postgres://unused',
-    ...env,
-  }), service);
+  const server = new SwatHttpServer(
+    loadConfig({
+      NODE_ENV: 'test',
+      HOST: '127.0.0.1',
+      PORT: String(port),
+      MCP_ALLOWED_HOSTS: allowedHosts,
+      POLLING_ENABLED: 'false',
+      DATABASE_URL: 'postgres://unused',
+      ...env,
+    }),
+    service,
+  );
   await server.listen();
   servers.push(server);
   return { port, getHours, server };
@@ -185,14 +224,20 @@ describe('MCP session lifecycle', () => {
     expect(await server.sweepIdleSessions(Date.now() + 61_000)).toBe(1);
 
     expect(server.sessionCount).toBe(0);
-    const swept = await mcpRequest(port, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, sessionId);
+    const swept = await mcpRequest(
+      port,
+      { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+      sessionId,
+    );
     expect(swept.status).toBe(404);
   });
 
   it('never sweeps a session whose event stream is still open', async () => {
     const { port, server } = await listen(undefined, undefined, { MCP_SESSION_IDLE_SECONDS: '60' });
     const client = new Client({ name: 'librechat', version: '1.30.0' });
-    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`)));
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`)),
+    );
     await waitFor(() => openStreams(server) > 0);
 
     expect(await server.sweepIdleSessions(Date.now() + 3_600_000)).toBe(0);
@@ -216,13 +261,19 @@ describe('MCP session lifecycle', () => {
   it('honours the cap when initializes arrive concurrently', async () => {
     const { port, server } = await listen(undefined, undefined, { MCP_MAX_SESSIONS: '1' });
     const connect = McpServer.prototype.connect;
-    const slowConnect = vi.spyOn(McpServer.prototype, 'connect').mockImplementation(async function (this: McpServer, transport) {
+    const slowConnect = vi.spyOn(McpServer.prototype, 'connect').mockImplementation(async function (
+      this: McpServer,
+      transport,
+    ) {
       await new Promise((resolve) => setTimeout(resolve, 200));
       return connect.call(this, transport);
     });
 
     try {
-      const responses = await Promise.all([mcpRequest(port, initializeBody()), mcpRequest(port, initializeBody())]);
+      const responses = await Promise.all([
+        mcpRequest(port, initializeBody()),
+        mcpRequest(port, initializeBody()),
+      ]);
       const statuses = responses.map((response) => response.status);
       expect(statuses).toContain(200);
       for (const status of statuses) expect([200, 503]).toContain(status);
@@ -242,7 +293,9 @@ describe('MCP session lifecycle', () => {
 
     expect(second).toBeTruthy();
     expect(server.sessionCount).toBe(1);
-    expect((await mcpRequest(port, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, first)).status).toBe(404);
+    expect(
+      (await mcpRequest(port, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, first)).status,
+    ).toBe(404);
   });
 });
 
@@ -251,7 +304,11 @@ function initializeBody() {
     jsonrpc: '2.0',
     id: 1,
     method: 'initialize',
-    params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'librechat', version: '0' } },
+    params: {
+      protocolVersion: '2025-03-26',
+      capabilities: {},
+      clientInfo: { name: 'librechat', version: '0' },
+    },
   };
 }
 
@@ -262,7 +319,8 @@ async function initialize(port: number) {
 }
 
 function openStreams(server: SwatHttpServer): number {
-  const sessions = (server as unknown as { sessions: Map<string, { openRequests: number }> }).sessions;
+  const sessions = (server as unknown as { sessions: Map<string, { openRequests: number }> })
+    .sessions;
   return [...sessions.values()].reduce((total, session) => total + session.openRequests, 0);
 }
 
@@ -291,9 +349,17 @@ async function mcpRequest(port: number, body: unknown, sessionId?: string | null
   };
 }
 
-function jsonRpcMethod(raw: string): { id?: unknown; result?: { tools?: Array<{ name: string }>; protocolVersion?: string } } {
+function jsonRpcMethod(raw: string): {
+  id?: unknown;
+  result?: { tools?: Array<{ name: string }>; protocolVersion?: string };
+} {
   const json = raw.trim().startsWith('event:')
-    ? JSON.parse(raw.split('\n').find((line) => line.startsWith('data:'))?.slice(5) ?? '{}')
+    ? JSON.parse(
+        raw
+          .split('\n')
+          .find((line) => line.startsWith('data:'))
+          ?.slice(5) ?? '{}',
+      )
     : JSON.parse(raw);
   return json;
 }
@@ -325,7 +391,7 @@ async function freePort(): Promise<number> {
         return;
       }
       const port = address.port;
-      server.close((error) => error ? reject(error) : resolve(port));
+      server.close((error) => (error ? reject(error) : resolve(port)));
     });
     server.on('error', reject);
   });
