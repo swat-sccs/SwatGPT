@@ -17,12 +17,30 @@ const RATE_LIMITED =
   'https://cygnet.sccs.swarthmore.edu. Do not guess or invent where anyone lives. ' +
   'Ignore this block if the question is not about where a Swarthmore student lives.';
 
+const MAX_FIELD_LENGTH = 60;
+/** Anything other than letters, combining marks, digits, spaces and name punctuation. */
+const UNSAFE_FIELD_CHARS = /[^\p{L}\p{M}\p{N} '’.,()-]+/gu;
+
+/**
+ * Directory names come from Cygnet, where students can edit them, and are placed verbatim in
+ * the model's context. Collapse them to a single short line of name characters so a crafted
+ * name cannot add headings, links or instructions to the lookup block.
+ */
+export function cleanField(value: string | undefined): string {
+  return (value ?? '')
+    .replace(UNSAFE_FIELD_CHARS, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_FIELD_LENGTH)
+    .trim();
+}
+
 function classYear(entry: DirectoryEntry): string {
   return entry.gradYear ? ` '${String(entry.gradYear).slice(-2)}` : '';
 }
 
 function describeName(entry: DirectoryEntry): string {
-  return `${entry.firstName} ${entry.lastName}${classYear(entry)} (${entry.uid})`;
+  return `${cleanField(entry.firstName)} ${cleanField(entry.lastName)}${classYear(entry)} (${cleanField(entry.uid)})`;
 }
 
 function describeHousing(entry: DirectoryEntry): string {
@@ -32,7 +50,8 @@ function describeHousing(entry: DirectoryEntry): string {
   if (!entry.dorm) {
     return 'no on-campus housing listed';
   }
-  return entry.room ? `${entry.dorm} ${entry.room}` : entry.dorm;
+  const dorm = cleanField(entry.dorm);
+  return entry.room ? `${dorm} ${cleanField(entry.room)}` : dorm;
 }
 
 function describeEntry(entry: DirectoryEntry): string {
