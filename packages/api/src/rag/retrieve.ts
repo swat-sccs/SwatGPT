@@ -19,6 +19,8 @@ const LEXICAL_TOP = 3;
 
 interface RagConfig {
   embeddingsUrl: string;
+  /** Optional bearer token for the embeddings endpoint (`TEI_EMBEDDINGS_API_KEY`). */
+  embeddingsApiKey?: string;
   rerankUrl: string;
   qdrantUrl: string;
 }
@@ -58,7 +60,8 @@ function readConfig(): RagConfig | undefined {
   if (!embeddingsUrl || !rerankUrl || !qdrantUrl) {
     return undefined;
   }
-  return { embeddingsUrl, rerankUrl, qdrantUrl };
+  const embeddingsApiKey = process.env.TEI_EMBEDDINGS_API_KEY || undefined;
+  return { embeddingsUrl, embeddingsApiKey, rerankUrl, qdrantUrl };
 }
 
 /**
@@ -107,7 +110,12 @@ async function runPipeline(
   queries: KbRetrievalQueries,
   signal: AbortSignal,
 ): Promise<KbPayload[]> {
-  const vectors = await embedQueries(config.embeddingsUrl, queries.search, signal);
+  const vectors = await embedQueries(
+    config.embeddingsUrl,
+    queries.search,
+    signal,
+    config.embeddingsApiKey,
+  );
   const searches = queries.search.map((query, index) => ({
     vector: vectors[index],
     sparse: buildSparseQuery(query),

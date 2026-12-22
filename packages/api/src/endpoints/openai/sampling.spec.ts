@@ -24,7 +24,10 @@ function requestParams(): RequestParams {
     'SwatGPT',
   );
   const ChatModel = getChatModelClass(Providers.OPENAI);
-  const model = new ChatModel({ ...llmConfig, configuration: configOptions }) as unknown as {
+  const fields = { ...llmConfig, configuration: configOptions } as ConstructorParameters<
+    typeof ChatModel
+  >[0];
+  const model = new ChatModel(fields) as unknown as {
     completions: CompletionsClient;
   };
   return model.completions.invocationParams({});

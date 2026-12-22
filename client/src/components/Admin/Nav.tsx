@@ -1,8 +1,8 @@
 import { NavLink, Link } from 'react-router-dom';
 import { Users, Flag, Gauge, ArrowLeft, MessagesSquare, SlidersHorizontal } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import type { TranslationKeys } from '~/hooks';
 import type { TAdminCapability } from './access';
+import type { TranslationKeys } from '~/hooks';
 import { AdminCapability, useAdminAccess } from './access';
 import { useLocalize } from '~/hooks';
 import { cn } from '~/utils';
@@ -58,16 +58,16 @@ export default function Nav() {
   return (
     <nav
       aria-label={localize('com_admin_nav_label')}
-      className="flex shrink-0 flex-col gap-1 border-b border-border-light bg-surface-primary-alt p-3 md:w-56 md:border-b-0 md:border-r"
+      className="border-border-light bg-surface-primary-alt flex shrink-0 flex-col gap-1 border-b p-3 md:w-56 md:border-r md:border-b-0"
     >
       <Link
         to="/c/new"
-        className="mb-2 flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+        className="text-text-secondary hover:bg-surface-hover hover:text-text-primary mb-2 flex items-center gap-2 rounded-lg px-3 py-2 text-sm"
       >
         <ArrowLeft className="size-4" aria-hidden="true" />
         {localize('com_admin_back_to_chat')}
       </Link>
-      <h1 className="px-3 pb-2 text-xs font-semibold uppercase tracking-wide text-text-secondary">
+      <h1 className="text-text-secondary px-3 pb-2 text-xs font-semibold tracking-wide uppercase">
         {localize('com_admin_title')}
       </h1>
       <ul className="flex flex-row flex-wrap gap-1 md:flex-col">
@@ -80,7 +80,7 @@ export default function Nav() {
                 end={end}
                 className={({ isActive }) =>
                   cn(
-                    'flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-text-primary hover:bg-surface-hover',
+                    'text-text-primary hover:bg-surface-hover flex items-center gap-2 rounded-lg px-3 py-2 text-sm',
                     isActive && 'bg-surface-active font-medium',
                   )
                 }

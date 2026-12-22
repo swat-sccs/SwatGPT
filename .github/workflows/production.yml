@@ -104,7 +104,7 @@ jobs:
   deploy:
     needs: test
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (needs.test.result == 'success' || (needs.test.result == 'skipped' && inputs.skip_tests)) }}
-    runs-on: [self-hosted, eagle]
+    runs-on: self-hosted
     defaults:
       run:
         shell: bash

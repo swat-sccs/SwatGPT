@@ -1,4 +1,11 @@
-import type { DashboardRegistry, DiningSource, HoursSource, JsonObject, NewsSource, ResourceSection } from '../types.js';
+import type {
+  DashboardRegistry,
+  DiningSource,
+  HoursSource,
+  JsonObject,
+  NewsSource,
+  ResourceSection,
+} from '../types.js';
 import { asObject, asObjects, cleanText, stringValue } from '../util.js';
 import type { DashClient } from './client.js';
 
@@ -23,16 +30,26 @@ export class RegistryDiscovery {
   async load(force = false): Promise<DashboardRegistry> {
     if (this.registry && !force) return this.registry;
     if (force) this.client.clearCache();
-    const pageData = await this.client.getJson<PageData>('/page-data/index/page-data.json', force ? 0 : 300);
+    const pageData = await this.client.getJson<PageData>(
+      '/page-data/index/page-data.json',
+      force ? 0 : 300,
+    );
     const hashes = [...new Set(pageData.staticQueryHashes ?? [])];
     if (!hashes.length) throw new Error('Dash page data did not advertise any static queries');
-    const documents = await Promise.all(hashes.map((hash) => this.client.getJson<StaticQueryDocument>(`/page-data/sq/d/${hash}.json`, force ? 0 : 300)));
+    const documents = await Promise.all(
+      hashes.map((hash) =>
+        this.client.getJson<StaticQueryDocument>(`/page-data/sq/d/${hash}.json`, force ? 0 : 300),
+      ),
+    );
     this.registry = parseRegistry(hashes, documents);
     return this.registry;
   }
 }
 
-export function parseRegistry(hashes: string[], documents: StaticQueryDocument[]): DashboardRegistry {
+export function parseRegistry(
+  hashes: string[],
+  documents: StaticQueryDocument[],
+): DashboardRegistry {
   const hours: HoursSource[] = [];
   const dining: DiningSource[] = [];
   const news: NewsSource[] = [];
@@ -51,11 +68,14 @@ export function parseRegistry(hashes: string[], documents: StaticQueryDocument[]
       const libcalId = stringValue(feed?.field_libcal_feed_name);
       const cbordId = stringValue(feed?.field_cbord_location);
       const sourceId = googleId ?? libcalId ?? cbordId;
+      let kind: 'libcal' | 'cbord' | 'google' = 'google';
+      if (type?.includes('libcal')) kind = 'libcal';
+      else if (type?.includes('cbord')) kind = 'cbord';
       if (!sourceId) continue;
       hours.push({
         place: cleanText(node.title, 300) ?? sourceId,
         category: cleanText(node.field_hours_category, 200),
-        kind: type?.includes('libcal') ? 'libcal' : type?.includes('cbord') ? 'cbord' : 'google',
+        kind,
         sourceId,
         additionalInfoUrl: linkUri(node.field_additional_info_link),
         locationText: cleanText(node.field_location_text, 500),
@@ -72,10 +92,17 @@ export function parseRegistry(hashes: string[], documents: StaticQueryDocument[]
       const cbordId = stringValue(feed?.field_cbord_location);
       if (!googleId && !cbordId) continue;
       dining.push({
-        location: cleanText(node.title, 300) ?? cleanText(google?.title, 300) ?? cbordId ?? googleId ?? 'Dining',
+        location:
+          cleanText(node.title, 300) ??
+          cleanText(google?.title, 300) ??
+          cbordId ??
+          googleId ??
+          'Dining',
         kind: cbordId ? 'cbord' : 'google',
         sourceId: cbordId ?? googleId!,
-        labels: Array.isArray(node.field_dining_location_labels) ? node.field_dining_location_labels.map(String) : [],
+        labels: Array.isArray(node.field_dining_location_labels)
+          ? node.field_dining_location_labels.map(String)
+          : [],
         displayUpcoming: node.field_display_upcoming_menu !== false,
       });
     }
@@ -94,7 +121,9 @@ export function parseRegistry(hashes: string[], documents: StaticQueryDocument[]
     for (const node of nodes(data.allNodeAnnouncementSection)) {
       const sources = asObjects(asObject(node.relationships)?.field_feed_sources);
       for (const source of sources) {
-        const id = stringValue(asObject(asObject(source.relationships)?.field_google_calendar)?.field_calendar_id);
+        const id = stringValue(
+          asObject(asObject(source.relationships)?.field_google_calendar)?.field_calendar_id,
+        );
         if (id) announcementCalendars.add(id);
       }
     }
@@ -107,11 +136,12 @@ export function parseRegistry(hashes: string[], documents: StaticQueryDocument[]
         ...asObjects(relationships?.field_content),
         ...asObjects(relationships?.field_secondary_content),
       ];
-      if (content.length) resources.push({
-        section: cleanText(node.title, 200) ?? stringValue(node.field_section_type) ?? 'Campus',
-        subtitle: cleanText(node.field_subtitle, 500),
-        content,
-      });
+      if (content.length)
+        resources.push({
+          section: cleanText(node.title, 200) ?? stringValue(node.field_section_type) ?? 'Campus',
+          subtitle: cleanText(node.field_subtitle, 500),
+          content,
+        });
     }
   }
 
@@ -122,7 +152,9 @@ export function parseRegistry(hashes: string[], documents: StaticQueryDocument[]
     dining: uniqueBy(dining, (item) => `${item.location}:${item.kind}:${item.sourceId}`),
     news: uniqueBy(news, (item) => item.url),
     announcementCalendars: [...announcementCalendars],
-    appAnnouncements: uniqueBy(appAnnouncements, (item) => String(item.id ?? item.drupal_id ?? JSON.stringify(item))),
+    appAnnouncements: uniqueBy(appAnnouncements, (item) =>
+      String(item.id ?? item.drupal_id ?? JSON.stringify(item)),
+    ),
     resources: uniqueBy(resources, (item) => `${item.section}:${JSON.stringify(item.content)}`),
   };
 }
@@ -130,7 +162,9 @@ export function parseRegistry(hashes: string[], documents: StaticQueryDocument[]
 function nodes(value: unknown): JsonObject[] {
   const edges = asObject(value)?.edges;
   if (!Array.isArray(edges)) return [];
-  return edges.map((edge) => asObject(asObject(edge)?.node)).filter((node): node is JsonObject => Boolean(node));
+  return edges
+    .map((edge) => asObject(asObject(edge)?.node))
+    .filter((node): node is JsonObject => Boolean(node));
 }
 
 function linkUri(value: unknown): string | undefined {

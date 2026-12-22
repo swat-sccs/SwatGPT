@@ -1,4 +1,4 @@
-import type { TMessageContentParts } from './assistants';
+import type { TMessageContentParts } from './content';
 import type { RefillIntervalUnit } from '../balance';
 import type { TFeedback } from '../feedback';
 

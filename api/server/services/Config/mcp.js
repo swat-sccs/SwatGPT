@@ -17,7 +17,6 @@ const {
   cacheMCPServerTools,
   updateMCPServerTools,
   getMCPServerTools,
-  reserveAppToolsPublicationRevision,
 } = createMCPToolCacheService({
   getCachedTools,
   updateCachedGlobalTools,
@@ -25,7 +24,6 @@ const {
   setCachedToolsIfCurrent,
   getCachedAppServerTools,
   setCachedAppServerTools,
-  getNextAppToolsPublicationRevision,
   getServerConfig: (serverName, userId) =>
     MCPServersRegistry.getInstance().getServerConfig(serverName, userId),
   getAllServerConfigs: () => MCPServersRegistry.getInstance().getAllServerConfigs(),
@@ -42,5 +40,4 @@ module.exports = {
   getMCPToolsCacheGeneration,
   renewMCPToolsCacheGeneration,
   getNextAppToolsPublicationRevision,
-  reserveAppToolsPublicationRevision,
 };

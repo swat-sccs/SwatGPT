@@ -96,15 +96,17 @@ export class SwatMetrics {
     const observedAt = this.snapshotObservedAt;
     if (!observedAt) return;
     const now = Date.now();
-    await Promise.all(domains.map(async (domain) => {
-      const seen = await observedAt(domain).catch(() => undefined);
-      const seenMs = seen ? new Date(seen).getTime() : Number.NaN;
-      if (Number.isNaN(seenMs)) {
-        this.snapshotAge.remove({ domain });
-        return;
-      }
-      this.snapshotAge.set({ domain }, Math.max(0, (now - seenMs) / 1000));
-    }));
+    await Promise.all(
+      domains.map(async (domain) => {
+        const seen = await observedAt(domain).catch(() => undefined);
+        const seenMs = seen ? new Date(seen).getTime() : Number.NaN;
+        if (Number.isNaN(seenMs)) {
+          this.snapshotAge.remove({ domain });
+          return;
+        }
+        this.snapshotAge.set({ domain }, Math.max(0, (now - seenMs) / 1000));
+      }),
+    );
   }
 }
 
