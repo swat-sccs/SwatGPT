@@ -27,10 +27,11 @@ describe('isInterfaceUseEnabled', () => {
 });
 
 describe('areProjectsEnabled', () => {
-  it('is off until the loaded interface explicitly enables projects', () => {
-    expect(areProjectsEnabled(undefined)).toBe(false);
-    expect(areProjectsEnabled({})).toBe(false);
+  it('follows interface.projects, on unless turned off', () => {
+    expect(areProjectsEnabled(undefined)).toBe(true);
+    expect(areProjectsEnabled({})).toBe(true);
     expect(areProjectsEnabled({ projects: false })).toBe(false);
+    expect(areProjectsEnabled({ projects: { use: false } })).toBe(false);
     expect(areProjectsEnabled({ projects: true })).toBe(true);
   });
 });

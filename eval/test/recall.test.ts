@@ -60,7 +60,10 @@ describe('summarizeRetrieval', () => {
     const markdown = renderRetrievalMarkdown(report);
     assert.match(markdown, /\| Recall@8 of expected sources \(mean, answerable\) \| 37\.5% \|/);
     assert.match(markdown, /hit 3, empty 1, timeout 1, error 0, disabled 0/);
-    assert.match(markdown, /\| `b` \| answerable \| hit \| 50\.0% \| 1 \| 300 ms \| https:\/\/kb\.swarthmore\.edu\/wiki\/C \|/);
-    assert.match(markdown, /\| `u` \| unanswerable \| empty \| 100\.0% \| 0 \| 50 ms \|  \|/);
+    assert.match(
+      markdown,
+      /\| `b` \| answerable \| hit \| 50\.0% \| 1 \| 300 ms \| https:\/\/kb\.swarthmore\.edu\/wiki\/C \|/,
+    );
+    assert.match(markdown, /\| `u` \| unanswerable \| empty \| 100\.0% \| 0 \| 50 ms \| {2}\|/);
   });
 });

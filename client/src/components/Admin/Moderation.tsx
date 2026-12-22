@@ -6,8 +6,8 @@ import type {
   RefillIntervalUnit,
   TAdminUserControls,
 } from 'librechat-data-provider';
-import type { TranslationKeys } from '~/hooks';
 import type { FormEvent } from 'react';
+import type { TranslationKeys } from '~/hooks';
 import { useBanUser, useUnbanUser, useSetUserBalance, useAdminUserControls } from '~/data-provider';
 import { Loading, ErrorState, ActionError, useActionFailedToast } from './States';
 import { formatDate, formatInt } from './format';
@@ -50,7 +50,7 @@ export const parseCredits = (value: string): number | null => {
 /** Shown under a lever the server reports as not enforced; an older server omits the flag. */
 function NotEnforcedNote({ id, text }: { id?: string; text: string }) {
   return (
-    <p id={id} role="note" className="w-full text-xs text-text-warning">
+    <p id={id} role="note" className="text-text-warning w-full text-xs">
       {text}
     </p>
   );
@@ -87,7 +87,7 @@ function BanPanel({ controls }: { controls: TAdminUserControls }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
           <Pill tone="destructive">{localize('com_admin_status_banned')}</Pill>
-          <p className="text-xs text-text-secondary">
+          <p className="text-text-secondary text-xs">
             {controls.banExpiresAt
               ? localize('com_admin_ban_expires', { 0: formatDate(controls.banExpiresAt) })
               : localize('com_admin_ban_permanent')}
@@ -110,7 +110,7 @@ function BanPanel({ controls }: { controls: TAdminUserControls }) {
           id="admin-ban-duration"
           value={duration}
           onChange={(event) => setDuration(event.target.value as DurationValue)}
-          className="flex h-10 rounded-lg border border-border-light bg-transparent px-3 text-sm text-text-primary"
+          className="border-border-light text-text-primary flex h-10 rounded-lg border bg-transparent px-3 text-sm"
         >
           {durations.map((option) => (
             <option key={option.value} value={option.value}>
@@ -194,7 +194,7 @@ function BalancePanel({ controls }: { controls: TAdminUserControls }) {
       >
         {localize('com_ui_save')}
       </Button>
-      <p className="w-full text-xs text-text-secondary">
+      <p className="text-text-secondary w-full text-xs">
         {controls.balance
           ? localize('com_admin_balance_current', {
               0: formatInt(controls.balance.tokenCredits),
@@ -222,9 +222,9 @@ export default function Moderation({ userId }: { userId: string }) {
   return (
     <section
       aria-labelledby="admin-moderation"
-      className="space-y-4 rounded-lg border border-border-light p-4"
+      className="border-border-light space-y-4 rounded-lg border p-4"
     >
-      <h3 id="admin-moderation" className="text-sm font-medium text-text-secondary">
+      <h3 id="admin-moderation" className="text-text-secondary text-sm font-medium">
         {localize('com_admin_section_controls')}
       </h3>
       {query.isLoading && <Loading rows={2} />}

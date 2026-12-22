@@ -45,7 +45,7 @@ function Pause({ state }: { state: TAdminPauseState }) {
   return (
     <section
       aria-labelledby="admin-pause"
-      className="space-y-4 rounded-lg border border-border-light p-4"
+      className="border-border-light space-y-4 rounded-lg border p-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -55,7 +55,7 @@ function Pause({ state }: { state: TAdminPauseState }) {
               {localize(state.paused ? 'com_admin_pause_on' : 'com_admin_pause_off')}
             </Pill>
           </h3>
-          <p className="text-sm text-text-secondary">{localize('com_admin_pause_description')}</p>
+          <p className="text-text-secondary text-sm">{localize('com_admin_pause_description')}</p>
         </div>
         <Switch
           aria-labelledby="admin-pause"
@@ -74,7 +74,7 @@ function Pause({ state }: { state: TAdminPauseState }) {
           rows={3}
         />
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs text-text-tertiary">
+          <p className="text-text-tertiary text-xs">
             {state.updatedAt
               ? localize('com_admin_pause_updated', {
                   0: formatDate(state.updatedAt),

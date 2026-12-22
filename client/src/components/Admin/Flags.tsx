@@ -41,7 +41,7 @@ function SourceChips({
     <div
       role="group"
       aria-label={localize('com_admin_flag_source_label')}
-      className="inline-flex rounded-lg border border-border-light p-0.5"
+      className="border-border-light inline-flex rounded-lg border p-0.5"
     >
       {sourceChoices.map((choice) => (
         <Button

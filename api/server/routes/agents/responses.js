@@ -20,12 +20,21 @@
  * @see https://openresponses.org/specification
  */
 const express = require('express');
+const { logger } = require('@librechat/data-schemas');
+const { createStoredToolContinuation, admitResponsesOutputProtection } = require('@librechat/api');
+const db = require('~/models');
 const {
   createResponse,
   getResponse,
   listModels,
 } = require('~/server/controllers/agents/responses');
-const { checkPaused, configMiddleware } = require('~/server/middleware');
+const { checkBan, configMiddleware, requireTermsAcceptance } = require('~/server/middleware');
+/** Required directly so route tests that stub the middleware index keep the pause gate. */
+const checkPaused = require('~/server/middleware/checkPaused');
+const {
+  createBackgroundResponseHandlers,
+  authenticateBackgroundResponses,
+} = require('~/server/services/Responses');
 const {
   checkAgentPermission,
   preAuthTenantMiddleware,
@@ -34,9 +43,19 @@ const {
 } = require('./middleware');
 
 const router = express.Router();
+const background = createBackgroundResponseHandlers({
+  create: createResponse,
+  retrieve: getResponse,
+});
+const continueTools = createStoredToolContinuation({
+  getMessage: db.getMessage,
+  logger,
+});
 
 router.use(preAuthTenantMiddleware);
-router.use(requireRemoteAgentAuth);
+router.use(authenticateBackgroundResponses(requireRemoteAgentAuth));
+router.use(checkBan);
+router.use(requireTermsAcceptance);
 router.use(configMiddleware);
 router.use(checkRemoteAgentsFeature);
 
@@ -81,7 +100,15 @@ router.use(checkRemoteAgentsFeature);
  *   "usage": { ... }
  * }
  */
-router.post('/', checkPaused, checkAgentPermission, createResponse);
+router.post(
+  '/',
+  checkPaused,
+  admitResponsesOutputProtection,
+  checkAgentPermission,
+  continueTools,
+  background.create,
+);
+router.post('/:id/cancel', background.cancel);
 
 /**
  * @route GET /v1/responses/models
@@ -120,6 +147,6 @@ router.get('/models', listModels);
  *   "usage": { ... }
  * }
  */
-router.get('/:id', getResponse);
+router.get('/:id', background.retrieve);
 
 module.exports = router;

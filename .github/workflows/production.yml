@@ -26,7 +26,7 @@ jobs:
   deploy:
     needs: test
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (needs.test.result == 'success' || (needs.test.result == 'skipped' && inputs.skip_tests)) }}
-    runs-on: [self-hosted, eagle]
+    runs-on: self-hosted
     # A docker build or compose step that hangs would otherwise hold the deploy
     # concurrency group (and every later push) for GitHub's six-hour default.
     timeout-minutes: 45
