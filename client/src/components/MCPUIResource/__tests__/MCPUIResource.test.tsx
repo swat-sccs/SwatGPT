@@ -1,26 +1,35 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
 import { RecoilRoot } from 'recoil';
-import { MCPUIResource } from '../MCPUIResource';
+import { fireEvent, render, screen } from '@testing-library/react';
 import {
   useMessageContext,
   useOptionalMessagesConversation,
   useOptionalMessagesOperations,
 } from '~/Providers';
+import { MCPUIResource } from '../MCPUIResource';
 import { useLocalize } from '~/hooks';
-import { handleUIAction } from '~/utils';
 
 // Mock dependencies
-jest.mock('~/Providers');
-jest.mock('~/hooks');
-jest.mock('~/utils');
+jest.mock('~/Providers', () => ({
+  useMessageContext: jest.fn(),
+  useOptionalMessagesConversation: jest.fn(),
+  useOptionalMessagesOperations: jest.fn(),
+}));
+jest.mock('~/Providers/MCPAppsPolicyContext', () => ({
+  useMCPAppsPolicy: () => ({ enabled: true, legacyHtmlEnabled: true }),
+}));
+jest.mock('~/hooks', () => ({ useLocalize: jest.fn() }));
+jest.mock('~/Providers/MessagesViewContext', () => ({
+  useIsMessagesViewReadOnly: () => false,
+  useOptionalMessagesConversation: () => ({ conversationId: 'conversation-1' }),
+}));
 
 jest.mock('@mcp-ui/client', () => ({
   UIResourceRenderer: ({ resource, onUIAction }: any) => (
     <div
       data-testid="ui-resource-renderer"
       data-resource-uri={resource?.uri}
-      onClick={() => onUIAction({ action: 'test' })}
+      onClick={() => onUIAction?.({ type: 'prompt', payload: { prompt: 'Preview this' } })}
     />
   ),
 }));
@@ -33,7 +42,6 @@ const mockUseMessagesOperations = useOptionalMessagesOperations as jest.MockedFu
   typeof useOptionalMessagesOperations
 >;
 const mockUseLocalize = useLocalize as jest.MockedFunction<typeof useLocalize>;
-const mockHandleUIAction = handleUIAction as jest.MockedFunction<typeof handleUIAction>;
 
 describe('MCPUIResource', () => {
   const mockLocalize = (key: string, values?: any) => {
@@ -70,7 +78,7 @@ describe('MCPUIResource', () => {
   });
 
   describe('resource fetching', () => {
-    it('should fetch and render UI resource from message attachments', () => {
+    it('should fetch and render UI resource from message attachments', async () => {
       currentTestMessages = [
         {
           messageId: 'msg123',
@@ -92,7 +100,7 @@ describe('MCPUIResource', () => {
 
       renderWithRecoil(<MCPUIResource node={{ properties: { resourceId: 'resource-1' } }} />);
 
-      const renderer = screen.getByTestId('ui-resource-renderer');
+      const renderer = await screen.findByTestId('ui-resource-renderer');
       expect(renderer).toBeInTheDocument();
       expect(renderer).toHaveAttribute('data-resource-uri', 'ui://test/resource');
     });
@@ -141,7 +149,35 @@ describe('MCPUIResource', () => {
       expect(screen.getByText('UI resource resource-1 not found')).toBeInTheDocument();
     });
 
-    it('should resolve resources by resourceId across conversation messages', () => {
+    it('should omit a referenced resource with an unsupported MIME type', () => {
+      currentTestMessages = [
+        {
+          messageId: 'msg123',
+          attachments: [
+            {
+              type: 'ui_resources',
+              ui_resources: [
+                {
+                  resourceId: 'blocked-resource',
+                  uri: 'ui://test/blocked',
+                  mimeType: 'application/vnd.mcp-ui.remote-dom+javascript',
+                  text: 'malicious script',
+                },
+              ],
+            },
+          ],
+        },
+      ];
+
+      const { container } = renderWithRecoil(
+        <MCPUIResource node={{ properties: { resourceId: 'blocked-resource' } }} />,
+      );
+
+      expect(container.firstChild).toBeNull();
+      expect(screen.queryByTestId('ui-resource-renderer')).not.toBeInTheDocument();
+    });
+
+    it('should resolve resources by resourceId across conversation messages', async () => {
       mockUseMessageContext.mockReturnValue({ messageId: 'msg-current' } as any);
       currentTestMessages = [
         {
@@ -168,14 +204,14 @@ describe('MCPUIResource', () => {
 
       renderWithRecoil(<MCPUIResource node={{ properties: { resourceId: 'abc123' } }} />);
 
-      const renderer = screen.getByTestId('ui-resource-renderer');
+      const renderer = await screen.findByTestId('ui-resource-renderer');
       expect(renderer).toBeInTheDocument();
       expect(renderer).toHaveAttribute('data-resource-uri', 'ui://test/resource-id');
     });
   });
 
   describe('UI action handling', () => {
-    it('should handle UI actions with handleUIAction', async () => {
+    it('requires host confirmation before submitting a legacy prompt', async () => {
       currentTestMessages = [
         {
           messageId: 'msg123',
@@ -197,10 +233,12 @@ describe('MCPUIResource', () => {
 
       renderWithRecoil(<MCPUIResource node={{ properties: { resourceId: 'resource-1' } }} />);
 
-      const renderer = screen.getByTestId('ui-resource-renderer');
-      renderer.click();
+      const renderer = await screen.findByTestId('ui-resource-renderer');
+      fireEvent.click(renderer);
 
-      expect(mockHandleUIAction).toHaveBeenCalledWith({ action: 'test' }, mockAskFn);
+      expect(mockAskFn).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'com_ui_send_as_new' }));
+      expect(mockAskFn).toHaveBeenCalledWith({ text: 'Preview this' });
     });
   });
 
@@ -233,7 +271,7 @@ describe('MCPUIResource', () => {
       expect(screen.getByText('UI resource resource-1 not found')).toBeInTheDocument();
     });
 
-    it('should handle multiple attachments of ui_resources type', () => {
+    it('should handle multiple attachments of ui_resources type', async () => {
       currentTestMessages = [
         {
           messageId: 'msg123',
@@ -272,7 +310,7 @@ describe('MCPUIResource', () => {
 
       renderWithRecoil(<MCPUIResource node={{ properties: { resourceId: 'resource-2' } }} />);
 
-      const renderer = screen.getByTestId('ui-resource-renderer');
+      const renderer = await screen.findByTestId('ui-resource-renderer');
       expect(renderer).toBeInTheDocument();
       expect(renderer).toHaveAttribute('data-resource-uri', 'ui://test/resource2');
     });

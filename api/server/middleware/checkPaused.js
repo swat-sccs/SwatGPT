@@ -1,6 +1,5 @@
 const { logger, SystemCapabilities } = require('@librechat/data-schemas');
 const { PAUSED_STATUS, toPausedError, getPauseService } = require('@librechat/api');
-const { hasCapability } = require('~/server/middleware/roles/capabilities');
 
 /** Admins who can flip the switch may still chat, so they can verify a pause end to end. */
 async function canBypassPause(user) {
@@ -9,6 +8,8 @@ async function canBypassPause(user) {
     return false;
   }
   try {
+    /** Loaded on first use: only a paused request needs it, and route modules stay cheap to load. */
+    const { hasCapability } = require('~/server/middleware/roles/capabilities');
     return await hasCapability(
       {
         id,

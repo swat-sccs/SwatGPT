@@ -16,9 +16,9 @@ import type { FormEvent, ReactNode } from 'react';
 import type { TranslationKeys } from '~/hooks';
 import type { TRangePreset } from './format';
 import { Loading, ErrorState, Empty } from './States';
-import { RangePicker, useRange } from './Range';
-import { AdminCapability, Require } from './access';
 import { useAdminUsageUsers } from '~/data-provider';
+import { AdminCapability, Require } from './access';
+import { RangePicker, useRange } from './Range';
 import { formatInt, toCsv } from './format';
 import { triggerDownload } from '~/utils';
 import { useLocalize } from '~/hooks';
@@ -70,8 +70,8 @@ export function UserRow({ user }: { user: TAdminUsageUser }) {
           to={`${ADMIN_ROOT}/users/${encodeURIComponent(user.id)}`}
           className="block hover:underline"
         >
-          <span className="font-medium text-text-primary">{user.name || user.username}</span>
-          <span className="block text-xs text-text-secondary">{user.email}</span>
+          <span className="text-text-primary font-medium">{user.name || user.username}</span>
+          <span className="text-text-secondary block text-xs">{user.email}</span>
         </Link>
       </TableCell>
       {sortColumns.map((column) => (
@@ -180,7 +180,7 @@ function Content() {
                     <button
                       type="button"
                       onClick={() => changeSort(column.sort)}
-                      className="inline-flex items-center gap-1 hover:text-text-primary"
+                      className="hover:text-text-primary inline-flex items-center gap-1"
                     >
                       {localize(column.labelKey)}
                       {column.sort === sort && <ArrowDown className="size-3" aria-hidden="true" />}
@@ -201,7 +201,7 @@ function Content() {
       </section>
 
       {total > 0 && (
-        <footer className="flex items-center justify-between text-sm text-text-secondary">
+        <footer className="text-text-secondary flex items-center justify-between text-sm">
           <span className="tabular-nums">
             {localize('com_admin_pagination_range', {
               0: formatInt(shownOffset + 1),

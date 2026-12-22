@@ -10,7 +10,9 @@ describe('campus hours aliases', () => {
     expect(Object.keys(campusHoursAliases)).toHaveLength(36);
     for (const [place, aliases] of Object.entries(campusHoursAliases)) {
       expect(aliases.length, place).toBeGreaterThanOrEqual(3);
-      expect(new Set(aliases.map((alias) => alias.toLocaleLowerCase())).size, place).toBe(aliases.length);
+      expect(new Set(aliases.map((alias) => alias.toLocaleLowerCase())).size, place).toBe(
+        aliases.length,
+      );
       for (const alias of aliases) {
         expect(campusHoursPlaceMatches(place, alias), `${alias} -> ${place}`).toBe(true);
       }
@@ -25,9 +27,11 @@ describe('campus hours aliases', () => {
   });
 
   it('exposes aliases for inclusion in hours tool results', () => {
-    expect(campusHoursAliasesFor('Dining Center')).toEqual(expect.arrayContaining(['Sharples', 'DCC', 'dining hall']));
-    expect(campusHoursAliasesFor('Post Office - Package Pickup')).toEqual(expect.arrayContaining([
-      'package pickup', 'package room', 'parcel pickup',
-    ]));
+    expect(campusHoursAliasesFor('Dining Center')).toEqual(
+      expect.arrayContaining(['Sharples', 'DCC', 'dining hall']),
+    );
+    expect(campusHoursAliasesFor('Post Office - Package Pickup')).toEqual(
+      expect.arrayContaining(['package pickup', 'package room', 'parcel pickup']),
+    );
   });
 });

@@ -1,7 +1,10 @@
 import { z } from 'zod';
 
-const bool = (fallback: boolean) => z.enum(['true', 'false', '1', '0']).default(fallback ? 'true' : 'false')
-  .transform((value) => value === 'true' || value === '1');
+const bool = (fallback: boolean) =>
+  z
+    .enum(['true', 'false', '1', '0'])
+    .default(fallback ? 'true' : 'false')
+    .transform((value) => value === 'true' || value === '1');
 const positiveInt = (fallback: number) => z.coerce.number().int().positive().default(fallback);
 const nonNegativeInt = (fallback: number) => z.coerce.number().int().min(0).default(fallback);
 
@@ -37,7 +40,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     nodeEnv: parsed.NODE_ENV,
     host: parsed.HOST,
     port: parsed.PORT,
-    allowedHosts: parsed.MCP_ALLOWED_HOSTS.split(',').map((value) => value.trim()).filter(Boolean),
+    allowedHosts: parsed.MCP_ALLOWED_HOSTS.split(',')
+      .map((value) => value.trim())
+      .filter(Boolean),
     mcpToolTimeoutMs: parsed.MCP_TOOL_TIMEOUT_MS,
     mcpSessionIdleMs: parsed.MCP_SESSION_IDLE_SECONDS * 1000,
     mcpMaxSessions: parsed.MCP_MAX_SESSIONS,

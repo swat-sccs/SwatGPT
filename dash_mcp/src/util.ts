@@ -5,7 +5,9 @@ import type { JsonObject, NormalizedRecord } from './types.js';
 export function stableStringify(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
   if (value && typeof value === 'object') {
-    const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b));
+    const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
+      a.localeCompare(b),
+    );
     return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${stableStringify(item)}`).join(',')}}`;
   }
   return JSON.stringify(value);
@@ -18,7 +20,10 @@ export function contentHash(value: unknown): string {
 export function cleanText(value: unknown, maxLength = 4_000): string | undefined {
   if (value === null || value === undefined) return undefined;
   const raw = typeof value === 'string' ? value : String(value);
-  const text = htmlToText(raw, { wordwrap: false, selectors: [{ selector: 'img', format: 'skip' }] })
+  const text = htmlToText(raw, {
+    wordwrap: false,
+    selectors: [{ selector: 'img', format: 'skip' }],
+  })
     .replace(/\s+/g, ' ')
     .trim();
   if (!text) return undefined;
@@ -27,12 +32,16 @@ export function cleanText(value: unknown, maxLength = 4_000): string | undefined
 
 export function withoutTypename(value: unknown, depth = 0): unknown {
   if (depth > 8) return '[nested data omitted]';
-  if (Array.isArray(value)) return value.slice(0, 100).map((item) => withoutTypename(item, depth + 1));
+  if (Array.isArray(value))
+    return value.slice(0, 100).map((item) => withoutTypename(item, depth + 1));
   if (value && typeof value === 'object') {
     return Object.fromEntries(
       Object.entries(value as Record<string, unknown>)
         .filter(([key]) => key !== '__typename' && key !== 'subscribeKey' && key !== 'editurl')
-        .map(([key, item]) => [key, typeof item === 'string' ? cleanText(item) ?? '' : withoutTypename(item, depth + 1)]),
+        .map(([key, item]) => [
+          key,
+          typeof item === 'string' ? (cleanText(item) ?? '') : withoutTypename(item, depth + 1),
+        ]),
     );
   }
   return value;
@@ -44,8 +53,12 @@ export function normalizeRawRecord(
   raw: JsonObject,
   defaults: Partial<NormalizedRecord> = {},
 ): NormalizedRecord {
-  const title = cleanText(raw.title ?? raw.sport_title ?? raw.periodname ?? defaults.title ?? source, 500) ?? source;
-  const description = cleanText(raw.description ?? raw.text ?? raw.mcAbstractText ?? defaults.description);
+  const title =
+    cleanText(raw.title ?? raw.sport_title ?? raw.periodname ?? defaults.title ?? source, 500) ??
+    source;
+  const description = cleanText(
+    raw.description ?? raw.text ?? raw.mcAbstractText ?? defaults.description,
+  );
   const start = stringValue(raw.startdate ?? raw.startTime ?? defaults.start);
   const end = stringValue(raw.enddate ?? defaults.end);
   const published = stringValue(raw.published ?? raw.date ?? defaults.published);
@@ -53,7 +66,15 @@ export function normalizeRawRecord(
   const url = stringValue(raw.url ?? raw.story_url ?? raw.mcLink ?? defaults.url);
   const externalId = String(raw.id ?? raw.orig_train ?? contentHash(raw).slice(0, 24));
   const payload = withoutTypename(raw) as JsonObject;
-  const searchText = [title, description, location, raw.source, raw.organization, raw.opponent, raw.eventtype]
+  const searchText = [
+    title,
+    description,
+    location,
+    raw.source,
+    raw.organization,
+    raw.opponent,
+    raw.eventtype,
+  ]
     .map((item) => cleanText(item, 2_000))
     .filter(Boolean)
     .join(' ');
@@ -79,11 +100,15 @@ export function stringValue(value: unknown): string | undefined {
 }
 
 export function asObject(value: unknown): JsonObject | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as JsonObject) : undefined;
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as JsonObject)
+    : undefined;
 }
 
 export function asObjects(value: unknown): JsonObject[] {
-  return Array.isArray(value) ? value.map(asObject).filter((item): item is JsonObject => Boolean(item)) : [];
+  return Array.isArray(value)
+    ? value.map(asObject).filter((item): item is JsonObject => Boolean(item))
+    : [];
 }
 
 export function fuzzyMatch(value: string, query?: string): boolean {
@@ -103,7 +128,10 @@ export function campusDayRange(date = currentCampusDate()): { start: string; end
 
 export function currentCampusDate(now = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
+    timeZone: 'America/New_York',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
   }).format(now);
 }
 
@@ -116,30 +144,59 @@ export function campusWallTime(date: string, hour: number, minute: number): Date
   const [year, month, day] = date.split('-').map(Number) as [number, number, number];
   const guess = Date.UTC(year, month - 1, day, hour, minute, 0);
   const formatter = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/New_York', hour12: false, year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit',
+    timeZone: 'America/New_York',
+    hour12: false,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
   });
-  const parts = Object.fromEntries(formatter.formatToParts(new Date(guess)).map((part) => [part.type, part.value]));
-  const representedAsUtc = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour) % 24, Number(parts.minute), Number(parts.second));
+  const parts = Object.fromEntries(
+    formatter.formatToParts(new Date(guess)).map((part) => [part.type, part.value]),
+  );
+  const representedAsUtc = Date.UTC(
+    Number(parts.year),
+    Number(parts.month) - 1,
+    Number(parts.day),
+    Number(parts.hour) % 24,
+    Number(parts.minute),
+    Number(parts.second),
+  );
   return new Date(guess - (representedAsUtc - guess));
 }
 
 export function toPublicRecord(record: NormalizedRecord): JsonObject {
-  const exposed = new Set(['id', 'title', 'description', 'url', 'startdate', 'enddate', 'published', 'date', 'location']);
-  const details = Object.fromEntries(Object.entries(record.payload).filter(([key]) => !exposed.has(key)));
-  return Object.fromEntries(Object.entries({
-    id: record.externalId,
-    title: record.title,
-    description: record.description,
-    category: record.category,
-    location: record.location,
-    url: record.url,
-    start: record.start,
-    end: record.end,
-    published: record.published,
-    source: record.source,
-    details: Object.keys(details).length ? details : undefined,
-  }).filter(([, value]) => value !== undefined));
+  const exposed = new Set([
+    'id',
+    'title',
+    'description',
+    'url',
+    'startdate',
+    'enddate',
+    'published',
+    'date',
+    'location',
+  ]);
+  const details = Object.fromEntries(
+    Object.entries(record.payload).filter(([key]) => !exposed.has(key)),
+  );
+  return Object.fromEntries(
+    Object.entries({
+      id: record.externalId,
+      title: record.title,
+      description: record.description,
+      category: record.category,
+      location: record.location,
+      url: record.url,
+      start: record.start,
+      end: record.end,
+      published: record.published,
+      source: record.source,
+      details: Object.keys(details).length ? details : undefined,
+    }).filter(([, value]) => value !== undefined),
+  );
 }
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
@@ -158,6 +215,11 @@ export function currentLogLevel(): LogLevel {
 
 export function log(level: LogLevel, message: string, details?: unknown) {
   if (LOG_LEVEL_RANK[level] < LOG_LEVEL_RANK[logThreshold]) return;
-  const entry = { level, time: new Date().toISOString(), message, ...(details === undefined ? {} : { details }) };
+  const entry = {
+    level,
+    time: new Date().toISOString(),
+    message,
+    ...(details === undefined ? {} : { details }),
+  };
   process.stderr.write(`${JSON.stringify(entry)}\n`);
 }

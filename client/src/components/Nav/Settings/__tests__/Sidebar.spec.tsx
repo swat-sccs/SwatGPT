@@ -9,6 +9,8 @@ const ctx: SettingsContextValue = {
   balanceEnabled: false,
   hasAnyPersonalizationFeature: false,
   hasMemoryOptOut: false,
+  hasMemoryAccess: false,
+  hasStatefulCodeSessions: false,
   hasRemoteAgents: false,
   hasUserProvidedEndpoints: false,
   hasMultiConvo: false,
@@ -18,13 +20,27 @@ const ctx: SettingsContextValue = {
   hasToolBadges: false,
   sharedLinksEnabled: false,
   isLocalProvider: true,
+  emailEnabled: true,
+  allowNameChange: true,
+  allowEmailChange: true,
+  passkeyLoginEnabled: false,
+  hasEventConnections: false,
+  hasPullRequestConnect: false,
+  isTwoFactorPolicyProvider: true,
   twoFactorEnabled: false,
   allowAccountDeletion: true,
   aboutEnabled: false,
+  mascotAllowed: true,
+  sessionRailAutoOpenAllowed: true,
+  engineSTT: 'browser',
   engineTTS: 'browser',
   langfuseConnectionAccess: false,
   adminPanelURL: '',
   adminDashboardAccess: false,
+  replyTabBadgeAllowed: true,
+  replyNotificationsAllowed: true,
+  replyNotificationSoundAllowed: true,
+  analyticsConfigured: false,
 };
 
 function setup(extra: Partial<SettingsContextValue> = {}, query = '') {
@@ -58,9 +74,24 @@ describe('Sidebar', () => {
     expect(screen.getByText('Langfuse')).toBeInTheDocument();
   });
 
+  it('shows the Langfuse tab with prompt access and no connection access', () => {
+    setup({ langfuseConnectionAccess: false, langfusePromptSyncAccess: true });
+    expect(screen.getByText('Langfuse')).toBeInTheDocument();
+  });
+
   it('hides the Langfuse tab without Langfuse connection access', () => {
     setup({ langfuseConnectionAccess: false });
     expect(screen.queryByText('Langfuse')).not.toBeInTheDocument();
+  });
+
+  it('shows the Memories tab only with memory access or the opt-out', () => {
+    setup();
+    expect(screen.queryByText('Memories')).not.toBeInTheDocument();
+  });
+
+  it('shows the Memories tab when memories can be used and read', () => {
+    setup({ hasMemoryAccess: true });
+    expect(screen.getByText('Memories')).toBeInTheDocument();
   });
 
   it('forwards typing to onQueryChange', async () => {

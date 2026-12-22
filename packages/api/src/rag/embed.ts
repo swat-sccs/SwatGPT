@@ -18,11 +18,13 @@ export async function embedQueries(
   baseUrl: string,
   queries: string[],
   signal: AbortSignal,
+  apiKey?: string,
 ): Promise<number[][]> {
   const response = await postJson<TeiEmbeddingsResponse>(
     resolveEndpoint(baseUrl, EMBEDDINGS_PATH),
     { model: EMBEDDINGS_MODEL, input: queries },
     signal,
+    apiKey,
   );
   const embeddings = [...(response.data ?? [])]
     .sort((a, b) => a.index - b.index)
