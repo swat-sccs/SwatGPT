@@ -1,4 +1,5 @@
 import { ToastContext } from '@librechat/client';
+import { ContentTypes } from 'librechat-data-provider';
 import { screen, within, fireEvent, waitFor } from '@testing-library/react';
 import type { TAdminConversationExport } from '~/data-provider';
 import { renderAdmin, mockCapabilities, pending, mocks } from '../testing/utils';
@@ -45,6 +46,31 @@ describe('admin conversation reader', () => {
         reason: 'needs review',
       }),
     );
+  });
+
+  it('shows a message the user steered into the reply, marked as theirs', async () => {
+    mockCapabilities();
+    const [prompt, reply] = conversationDetail.messages;
+    mocks.getAdminConversation.mockResolvedValue({
+      ...conversationDetail,
+      messages: [
+        prompt,
+        {
+          ...reply,
+          content: [
+            { type: ContentTypes.TEXT, text: 'Checking the hours.' },
+            { type: ContentTypes.STEER, steer: 'Weekends too, please' },
+            { type: ContentTypes.TEXT, text: 'Weekends start at 9:30 AM.' },
+          ],
+        },
+      ],
+    });
+    renderAdmin(<Conversation />, routeOptions);
+
+    const steered = await screen.findByText('Weekends too, please');
+    expect(within(steered.closest('div') as HTMLElement).getByText('User')).toBeInTheDocument();
+    expect(screen.getByText('Checking the hours.')).toBeInTheDocument();
+    expect(screen.getByText('Weekends start at 9:30 AM.')).toBeInTheDocument();
   });
 
   it('localizes the feedback tag instead of showing its raw key', async () => {

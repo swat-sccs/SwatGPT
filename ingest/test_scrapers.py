@@ -43,6 +43,14 @@ QUOTED_YAML = 'title: "Printing \\"Policies\\" \\\\ FAQ"'
 class TitleQuotingTest(unittest.TestCase):
     """Every scraper escapes the YAML title instead of swapping quotes, so it still equals the H1."""
 
+    def test_kb_frontmatter_quotes_categories(self):
+        categories = ["Printing: Mac & PC", "#Wi-Fi", 'Say "hi"']
+        text = scrape_kb.frontmatter("Title", "https://kb.swarthmore.edu/wiki/T", 7, categories, "body")
+        lines = text.splitlines()
+        self.assertIn('  - "Printing: Mac & PC"', lines)
+        self.assertIn('  - "#Wi-Fi"', lines)
+        self.assertIn('  - "Say \\"hi\\""', lines)
+
     def test_kb_frontmatter_escapes_quotes_and_backslashes(self):
         text = scrape_kb.frontmatter(QUOTED_TITLE, "https://kb.swarthmore.edu/wiki/Printing", 7, ["Printing"], "body")
         self.assertIn(QUOTED_YAML, text.splitlines())
@@ -76,6 +84,50 @@ class TempOutDir(unittest.TestCase):
 
     def files(self):
         return {p.name for p in self.out.glob("*.md")}
+
+
+class FakeResponse:
+    def __init__(self, url, body=b"<html></html>", encoding="utf-8"):
+        self.url, self.body, self.encoding = url, body, encoding
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def raise_for_status(self):
+        pass
+
+    def iter_content(self, chunk_size):
+        for start in range(0, len(self.body), chunk_size):
+            yield self.body[start:start + chunk_size]
+
+
+class ScrapeWwwFetchTest(unittest.TestCase):
+    """The crawl stays on www.swarthmore.edu and refuses oversized pages."""
+
+    def fetch_with(self, response):
+        with mock.patch.object(scrape_www.session, "get", return_value=response):
+            return scrape_www.fetch(f"{WWW}/registrar")
+
+    def test_allowlist_rejects_other_hosts_and_schemes(self):
+        self.assertTrue(scrape_www.allowed(f"{WWW}/registrar/grades"))
+        self.assertFalse(scrape_www.allowed("https://evil.example/registrar/grades"))
+        self.assertFalse(scrape_www.allowed("https://www.swarthmore.edu.evil.example/registrar"))
+        self.assertFalse(scrape_www.allowed("http://www.swarthmore.edu/registrar/grades"))
+
+    def test_fetch_rejects_off_site_redirects(self):
+        with self.assertRaises(ValueError):
+            self.fetch_with(FakeResponse("https://evil.example/landing"))
+
+    def test_fetch_rejects_oversized_pages(self):
+        with mock.patch.object(scrape_www, "MAX_PAGE_BYTES", 10):
+            with self.assertRaises(ValueError):
+                self.fetch_with(FakeResponse(f"{WWW}/registrar", body=b"x" * 11))
+
+    def test_fetch_returns_on_site_body(self):
+        self.assertEqual(self.fetch_with(FakeResponse(f"{WWW}/registrar", body="caf\u00e9".encode())), "caf\u00e9")
 
 
 class ScrapeWwwTest(TempOutDir):
@@ -347,6 +399,13 @@ class ScrapeCatalogTest(TempOutDir):
         self.acalog.course_index_error = True
         scrape_catalog.main()
         self.assertIn("hist-001-retired-course.md", self.files())
+
+    def test_mass_prune_is_skipped(self):
+        retired = [f"hist-{n:03d}-retired-course.md" for n in range(10)]
+        for n, name in enumerate(retired):
+            self.seed(name, "course", OLD_CATOID, 600 + n)
+        scrape_catalog.main()
+        self.assertTrue(set(retired) <= self.files())
 
     def test_empty_index_skips_pruning(self):
         self.seed("hist-001-retired-course.md", "course", OLD_CATOID, 402)

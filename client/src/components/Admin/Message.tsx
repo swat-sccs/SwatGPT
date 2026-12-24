@@ -24,10 +24,31 @@ const textOf = (part: TMessageContentParts): string | null => {
   return part.text?.value ?? null;
 };
 
-/** Text body: prefers explicit content parts, falling back to the legacy `text` field. */
-const bodyOf = (message: TAdminConversationMessage): string => {
-  const parts = message.content?.map(textOf).filter((text): text is string => text != null) ?? [];
-  return parts.length > 0 ? parts.join('\n\n') : message.text;
+type TSegment = { text: string; steered: boolean };
+
+/**
+ * Body of a message: adjacent text parts are joined, and a message the user sent while the
+ * reply was generating keeps its place. Falls back to the legacy `text` field.
+ */
+const segmentsOf = (message: TAdminConversationMessage): TSegment[] => {
+  const segments: TSegment[] = [];
+  for (const part of message.content ?? []) {
+    if (part.type === ContentTypes.STEER) {
+      segments.push({ text: part.steer, steered: true });
+      continue;
+    }
+    const text = textOf(part);
+    if (text == null) {
+      continue;
+    }
+    const previous = segments[segments.length - 1];
+    if (previous && !previous.steered) {
+      previous.text = `${previous.text}\n\n${text}`;
+    } else {
+      segments.push({ text, steered: false });
+    }
+  }
+  return segments.length > 0 ? segments : [{ text: message.text, steered: false }];
 };
 
 type TMetaEntry = { term: TranslationKeys; value: ReactNode };
@@ -139,7 +160,20 @@ export default function Message({ message }: { message: TAdminConversationMessag
           </span>
         )}
       </header>
-      <p className="text-text-primary text-sm break-words whitespace-pre-wrap">{bodyOf(message)}</p>
+      {segmentsOf(message).map((segment, index) =>
+        segment.steered ? (
+          <div key={index} className="border-border-medium my-2 border-l-2 pl-3">
+            <Pill>{localize('com_ui_user')}</Pill>
+            <p className="text-text-primary mt-1 text-sm break-words whitespace-pre-wrap">
+              {segment.text}
+            </p>
+          </div>
+        ) : (
+          <p key={index} className="text-text-primary text-sm break-words whitespace-pre-wrap">
+            {segment.text}
+          </p>
+        ),
+      )}
       {message.generation && <Meta generation={message.generation} />}
     </article>
   );

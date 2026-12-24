@@ -15,12 +15,25 @@ const connect = require('./connect');
  *   { "uid": "jdoe1", "firstName": "Jane", "lastName": "Doe", "gradYear": 2027,
  *     "dorm": "Willets", "room": "214", "showProfile": true, "showDorm": true }
  *
- * Students with `showProfile: false` are dropped, students with `showDorm: false`
- * are kept without housing, and students with no dorm (off campus, on leave) are
- * dropped. ITS dorm codes such as `WILLET` are mapped to their display names.
+ * Privacy flags fail closed: a student is published only when `showProfile` is
+ * `true`, and their housing only when `showDorm` is `true` (otherwise they are kept
+ * without housing). Students with no dorm (off campus, on leave) and usernames in
+ * `DIRECTORY_OPTOUT_UIDS` are dropped. ITS dorm codes such as `WILLET` are mapped
+ * to their display names.
  */
 
 const asText = (value) => (typeof value === 'string' ? value.trim() : '');
+
+/** Only an explicit yes publishes; null, 0, "0" or a missing flag keep the data hidden. */
+const isShown = (value) => value === true || value === 1 || value === '1' || value === 'true';
+
+const optOutUids = () =>
+  new Set(
+    (process.env.DIRECTORY_OPTOUT_UIDS ?? '')
+      .split(',')
+      .map((uid) => uid.trim().toLowerCase())
+      .filter(Boolean),
+  );
 
 const asYear = (value) => {
   const year = Number.parseInt(String(value ?? ''), 10);
@@ -28,14 +41,14 @@ const asYear = (value) => {
 };
 
 /** @returns {import('@librechat/data-schemas').DirectoryEntry | undefined} */
-const toEntry = (row) => {
+const toEntry = (row, optedOut = new Set()) => {
   const uid = asText(row.uid ?? row.USER_ID).toLowerCase();
   const firstName = asText(row.firstName ?? row.FIRST_NAME);
   const lastName = asText(row.lastName ?? row.LAST_NAME);
-  if (!uid || !firstName || !lastName || row.showProfile === false) {
+  if (!uid || !firstName || !lastName || !isShown(row.showProfile) || optedOut.has(uid)) {
     return undefined;
   }
-  const dormHidden = row.showDorm === false;
+  const dormHidden = !isShown(row.showDorm);
   const dorm = asText(row.dorm ?? row.DORM);
   const room = asText(row.room ?? row.DORM_ROOM);
   if (!dormHidden && !dorm) {
@@ -77,7 +90,10 @@ const dedupeByUid = (entries) => {
     console.red('Snapshot must be a JSON array');
     silentExit(1);
   }
-  const { entries, duplicates } = dedupeByUid(rows.map(toEntry).filter(Boolean));
+  const optedOut = optOutUids();
+  const { entries, duplicates } = dedupeByUid(
+    rows.map((row) => toEntry(row, optedOut)).filter(Boolean),
+  );
   console.purple(`Read ${rows.length} rows, ${entries.length} publishable entries`);
   if (duplicates.length > 0) {
     console.orange(

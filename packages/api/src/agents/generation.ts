@@ -233,6 +233,8 @@ interface ContentDigest {
   responseText: string;
   /** Response text plus reasoning: everything the model streamed as output. */
   generatedText: string;
+  /** Messages the user sent into the run while it was generating. */
+  steeredText: string;
   errorText: string | undefined;
 }
 
@@ -249,6 +251,7 @@ function digestContent(parts: MessageContentComplex[]): ContentDigest {
   const toolCalls: string[] = [];
   const texts: string[] = [];
   const thoughts: string[] = [];
+  const steers: string[] = [];
   let errorText: string | undefined;
   for (const part of parts) {
     if (part == null) {
@@ -268,6 +271,13 @@ function digestContent(parts: MessageContentComplex[]): ContentDigest {
       }
       continue;
     }
+    if (part.type === ContentTypes.STEER) {
+      const text = (part as { steer?: unknown }).steer;
+      if (typeof text === 'string' && text) {
+        steers.push(text);
+      }
+      continue;
+    }
     if (part.type === ContentTypes.THINK) {
       const text = thinkText(part);
       if (text) {
@@ -282,7 +292,7 @@ function digestContent(parts: MessageContentComplex[]): ContentDigest {
   }
   const responseText = texts.join('\n');
   const generatedText = thoughts.length ? [...thoughts, responseText].join('\n') : responseText;
-  return { toolCalls, responseText, generatedText, errorText };
+  return { toolCalls, responseText, generatedText, steeredText: steers.join('\n'), errorText };
 }
 
 function resolveStatus(aborted: boolean, hasError: boolean): GenerationStatus {
@@ -357,8 +367,9 @@ async function writeLedger(
  * Writes the Generation ledger row for one assistant response and runs keyword
  * screening over the exchange. Screening runs even when the ledger write fails;
  * on a Continue run (same messageId) only the new response text is screened,
- * since the user's turn was screened with the original run. Never throws: any
- * failure is logged and swallowed so the chat path is unaffected.
+ * since the user's turn was screened with the original run. Messages steered into
+ * the run count as the user's text. Never throws: any failure is logged and
+ * swallowed so the chat path is unaffected.
  */
 export async function recordGeneration(
   deps: RecordGenerationDeps,
@@ -371,10 +382,12 @@ export async function recordGeneration(
   }
   const expiredAt = input.expiredAt ?? retentionExpiry();
   let responseText = '';
+  let steeredText = '';
   let continued: boolean | undefined;
   try {
     const digest = digestContent(input.contentParts);
     responseText = digest.responseText;
+    steeredText = digest.steeredText;
     const tokens = await resolveTokens(input, digest.generatedText);
     const lastUsage = lastPrimaryUsage(input.collectedUsage);
     const errorType = resolveErrorType(input.error, digest.errorText);
@@ -401,7 +414,7 @@ export async function recordGeneration(
     logger.error('[recordGeneration] Failed to build generation record', error);
   }
   try {
-    const prompt = continued ? '' : input.userText;
+    const prompt = [continued ? '' : input.userText, steeredText].filter(Boolean).join('\n');
     await screenForFlags(
       deps,
       { user, conversationId, messageId, tenantId: input.tenantId, expiredAt },
